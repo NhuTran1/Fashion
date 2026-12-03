@@ -4,7 +4,10 @@ import { DatabaseModule } from '../database/database.module';
 import { AdminCatalogController } from './admin-catalog.controller';
 import { AdminCatalogService } from './admin-catalog.service';
 import { AdminWebGuard } from './admin-web.guard';
-import { CatalogController } from './catalog.controller';
+import {
+  CatalogController,
+  PublicCategoriesController,
+} from './catalog.controller';
 import { CatalogService } from './catalog.service';
 import { LocalImageStorage } from './image-storage';
 import {
@@ -19,6 +22,7 @@ import { InventoryService } from './inventory.service';
   imports: [DatabaseModule, AuthModule],
   controllers: [
     CatalogController,
+    PublicCategoriesController,
     AdminCatalogController,
     InventoryController,
     AdminProductImagesController,
@@ -32,6 +36,6 @@ import { InventoryService } from './inventory.service';
     LocalImageStorage,
     ProductImagesService,
   ],
-  exports: [AdminWebGuard, InventoryService],
+  exports: [AdminWebGuard, InventoryService, LocalImageStorage],
 })
 export class CatalogModule {}

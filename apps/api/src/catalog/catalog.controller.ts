@@ -2,6 +2,17 @@ import { Controller, Get, Param, Query } from '@nestjs/common';
 import { CatalogService } from './catalog.service';
 import { ProductListQuery } from './product-list.query';
 
+@Controller('categories')
+export class PublicCategoriesController {
+  constructor(private readonly catalog: CatalogService) {}
+
+  /** Trả danh sách danh mục ACTIVE công khai. */
+  @Get()
+  listCategories() {
+    return this.catalog.listActiveCategories();
+  }
+}
+
 @Controller('products')
 export class CatalogController {
   constructor(private readonly catalog: CatalogService) {}

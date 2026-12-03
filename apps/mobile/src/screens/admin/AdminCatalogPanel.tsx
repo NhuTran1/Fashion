@@ -1,0 +1,913 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { fashionApi } from '../../api/client';
+import {
+  EditorialButton,
+  FieldInput,
+  GarmentArtwork,
+  StateCard,
+  StatusBadge,
+} from '../../components/UiPrimitives';
+import { mockServer } from '../../mock/mockServer';
+import { useApp } from '../../state/AppContext';
+import { colors, radius, shadows, spacing, typography } from '../../theme/tokens';
+import {
+  CatalogStatus,
+  Category,
+  EntityId,
+  ExtractedGarmentResult,
+  ExtractTargetMode,
+  Product,
+  ProductImage,
+  UploadFileInput,
+  Variant,
+} from '../../types/api';
+import { formatVnd } from '../../utils/format';
+
+/** Admin/Staff catalog panel managing Categories, Products, Variants, and storageKey Images (M1-10). */
+export function AdminCatalogPanel(): React.ReactElement {
+  const { user, handleApiError, showToast } = useApp();
+  const isAdmin = user?.role === 'ADMIN';
+
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [selectedProductId, setSelectedProductId] = useState<EntityId | null>(null);
+  const [variants, setVariants] = useState<Variant[]>([]);
+  const [images, setImages] = useState<ProductImage[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Category form state
+  const [catName, setCatName] = useState('');
+  const [catSlug, setCatSlug] = useState('');
+  const [catSaving, setCatSaving] = useState(false);
+
+  // Product create/edit state
+  const [prodName, setProdName] = useState('');
+  const [prodSlug, setProdSlug] = useState('');
+  const [prodDesc, setProdDesc] = useState('');
+  const [prodCatId, setProdCatId] = useState<EntityId>('1');
+  const [prodStatus, setProdStatus] = useState<CatalogStatus>('ACTIVE');
+  const [prodSaving, setProdSaving] = useState(false);
+
+  // Selected product inline description edit (available to Admin & Staff catalog.content.edit)
+  const [editDesc, setEditDesc] = useState('');
+
+  // Variant create state
+  const [varSku, setVarSku] = useState('');
+  const [varSize, setVarSize] = useState('M');
+  const [varColor, setVarColor] = useState('Đen');
+  const [varPrice, setVarPrice] = useState('450000.00');
+  const [varSaving, setVarSaving] = useState(false);
+
+  // Image storageKey link state
+  const [imgKey, setImgKey] = useState('garments/linen-ivory.jpg');
+  const [imgAlt, setImgAlt] = useState('');
+  const [imgSaving, setImgSaving] = useState(false);
+
+  // Admin Ghost Mannequin AI extractor state (Section 2)
+  const [extractSource, setExtractSource] = useState<{
+    previewUri: string;
+    uploadFile: UploadFileInput;
+  } | null>(null);
+  const [extractMode, setExtractMode] = useState<ExtractTargetMode>('full');
+  const [extractPrompt, setExtractPrompt] = useState('');
+  const [extractBusy, setExtractBusy] = useState(false);
+  const [extractedResult, setExtractedResult] = useState<ExtractedGarmentResult | null>(null);
+  const [extractError, setExtractError] = useState<string | null>(null);
+
+  /** Load categories and all products (including INACTIVE) for Admin catalog view. */
+  const loadCatalog = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [catList, prodPage] = await Promise.all([
+        fashionApi.listAdminCategories(),
+        fashionApi.listAdminProducts(1, 50),
+      ]);
+      setCategories(catList);
+      setProducts(prodPage.items);
+      if (catList[0]) {
+        setProdCatId((prev) => prev || catList[0].id);
+      }
+      if (prodPage.items[0] && !selectedProductId) {
+        setSelectedProductId(prodPage.items[0].id);
+      }
+    } catch (err) {
+      setError(handleApiError(err, 'Không thể tải Admin Catalog.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [handleApiError, selectedProductId]);
+
+  /** Load variants and images for the currently selected product. */
+  const loadProductChildren = useCallback(
+    async (pid: EntityId) => {
+      setDetailLoading(true);
+      try {
+        const [vList, imgList] = await Promise.all([
+          isAdmin ? fashionApi.listAdminVariants(pid) : Promise.resolve([]),
+          fashionApi.listAdminImages(pid),
+        ]);
+        setVariants(vList);
+        setImages(imgList);
+        const prod = products.find((p) => p.id === pid);
+        if (prod) setEditDesc(prod.description);
+      } catch (err) {
+        showToast('error', handleApiError(err));
+      } finally {
+        setDetailLoading(false);
+      }
+    },
+    [handleApiError, isAdmin, products, showToast],
+  );
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  useEffect(() => {
+    if (selectedProductId) {
+      void loadProductChildren(selectedProductId);
+    }
+  }, [loadProductChildren, selectedProductId]);
+
+  /** Create a new category (Admin only). */
+  const handleCreateCategory = async () => {
+    setCatSaving(true);
+    try {
+      await fashionApi.createAdminCategory({
+        name: catName,
+        slug: catSlug,
+        status: 'ACTIVE',
+      });
+      setCatName('');
+      setCatSlug('');
+      showToast('success', 'Đã tạo danh mục mới.');
+      await loadCatalog();
+    } catch (err) {
+      showToast('error', handleApiError(err));
+    } finally {
+      setCatSaving(false);
+    }
+  };
+
+  /** Create a new product (Admin only). */
+  const handleCreateProduct = async () => {
+    setProdSaving(true);
+    try {
+      const created = await fashionApi.createAdminProduct({
+        categoryId: prodCatId,
+        name: prodName,
+        slug: prodSlug,
+        description: prodDesc,
+        status: prodStatus,
+      });
+      setProdName('');
+      setProdSlug('');
+      setProdDesc('');
+      setSelectedProductId(created.id);
+      showToast('success', `Đã tạo sản phẩm #${created.id}.`);
+      await loadCatalog();
+    } catch (err) {
+      showToast('error', handleApiError(err));
+    } finally {
+      setProdSaving(false);
+    }
+  };
+
+  /** Toggle product ACTIVE / INACTIVE status (Admin only). */
+  const handleToggleProductStatus = async (prod: Product) => {
+    try {
+      await fashionApi.updateAdminProduct(prod.id, {
+        status: prod.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
+      });
+      showToast('success', `Đã cập nhật trạng thái ${prod.name}.`);
+      await loadCatalog();
+    } catch (err) {
+      showToast('error', handleApiError(err));
+    }
+  };
+
+  /** Save edited product description (Admin or Staff with catalog.content.edit). */
+  const handleSaveDescription = async () => {
+    if (!selectedProductId) return;
+    try {
+      await fashionApi.updateAdminProduct(selectedProductId, { description: editDesc });
+      showToast('success', 'Đã cập nhật mô tả sản phẩm.');
+      await loadCatalog();
+    } catch (err) {
+      showToast('error', handleApiError(err));
+    }
+  };
+
+  /** Create a new variant starting at stockQuantity = 0 (Admin only). */
+  const handleCreateVariant = async () => {
+    if (!selectedProductId) return;
+    setVarSaving(true);
+    try {
+      await fashionApi.createAdminVariant(selectedProductId, {
+        sku: varSku,
+        size: varSize,
+        color: varColor,
+        price: varPrice,
+        status: 'ACTIVE',
+      });
+      setVarSku('');
+      showToast('success', 'Đã thêm biến thể (tồn ban đầu = 0).');
+      await loadCatalog();
+      await loadProductChildren(selectedProductId);
+    } catch (err) {
+      showToast('error', handleApiError(err));
+    } finally {
+      setVarSaving(false);
+    }
+  };
+
+  /** Link an existing local storageKey image to selected product (Admin or Staff catalog.content.edit). */
+  const handleAddImage = async () => {
+    if (!selectedProductId) return;
+    setImgSaving(true);
+    try {
+      await fashionApi.createAdminImage(selectedProductId, {
+        storageKey: imgKey,
+        altText: imgAlt || undefined,
+        sortOrder: images.length,
+      });
+      setImgAlt('');
+      showToast('success', 'Đã liên kết ảnh vào sản phẩm.');
+      await loadCatalog();
+      await loadProductChildren(selectedProductId);
+    } catch (err) {
+      showToast('error', handleApiError(err));
+    } finally {
+      setImgSaving(false);
+    }
+  };
+
+  /** Pick and upload a real JPEG/PNG file from Web browser to OpenAPI v1.1.0 upload endpoint. */
+  const handleWebFileUpload = () => {
+    if (!selectedProductId || Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/jpeg,image/png';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      setImgSaving(true);
+      try {
+        await fashionApi.uploadAdminImage(selectedProductId, {
+          blob: file,
+          fileName: file.name,
+          mimeType: file.type || 'image/jpeg',
+        });
+        showToast('success', 'Đã upload ảnh sản phẩm lên server.');
+        await loadCatalog();
+        await loadProductChildren(selectedProductId);
+      } catch (err) {
+        showToast('error', handleApiError(err));
+      } finally {
+        setImgSaving(false);
+      }
+    };
+    input.click();
+  };
+
+  /** Pick source photo (human wearing outfit or flat photo) for Ghost Mannequin extraction. */
+  const handlePickExtractSource = () => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/jpeg,image/png';
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      setExtractSource({
+        previewUri: URL.createObjectURL(file),
+        uploadFile: {
+          blob: file,
+          fileName: file.name,
+          mimeType: file.type || 'image/jpeg',
+        },
+      });
+      setExtractedResult(null);
+      setExtractError(null);
+    };
+    input.click();
+  };
+
+  /** Run Colab AI Ghost Mannequin garment segmentation placing output on clean #FFFFFF backdrop. */
+  const handleRunExtractGarment = async () => {
+    setExtractError(null);
+    if (!extractSource) {
+      setExtractError('Hãy chọn ảnh trang phục hoặc ảnh người mẫu đang mặc trước.');
+      return;
+    }
+    setExtractBusy(true);
+    try {
+      const out = await fashionApi.extractGarmentGhostMannequin(
+        extractSource.uploadFile,
+        extractMode,
+        extractPrompt,
+      );
+      setExtractedResult(out);
+      showToast('success', 'Đã tách trang phục Ghost Mannequin nền trắng sạch.');
+    } catch (err) {
+      setExtractError(handleApiError(err, 'Không tách được trang phục lúc này.'));
+    } finally {
+      setExtractBusy(false);
+    }
+  };
+
+  /** Upload the extracted Ghost Mannequin PNG directly onto the selected catalog product. */
+  const handleSaveExtractedAsProductImage = async () => {
+    if (!selectedProductId || !extractedResult) return;
+    setImgSaving(true);
+    try {
+      const binary = atob(extractedResult.imageBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: extractedResult.mimeType || 'image/png' });
+      await fashionApi.uploadAdminImage(selectedProductId, {
+        blob,
+        fileName: `ghost-mannequin-${selectedProductId}-${Date.now()}.png`,
+        mimeType: extractedResult.mimeType || 'image/png',
+      });
+      showToast('success', 'Đã lưu ảnh Ghost Mannequin vào sản phẩm.');
+      await loadCatalog();
+      await loadProductChildren(selectedProductId);
+    } catch (err) {
+      showToast('error', handleApiError(err));
+    } finally {
+      setImgSaving(false);
+    }
+  };
+
+  if (loading) {
+    return <StateCard kind="loading" title="Đang tải danh mục quản trị..." />;
+  }
+
+  if (error) {
+    return (
+      <StateCard
+        kind="error"
+        title="Không thể truy cập Catalog quản trị"
+        message={error}
+        actionLabel="Thử lại"
+        onAction={() => void loadCatalog()}
+      />
+    );
+  }
+
+  const selectedProduct = products.find((p) => p.id === selectedProductId);
+  const availableKeys = fashionApi.isMockMode() ? mockServer.listAvailableStorageKeys() : [];
+
+  return (
+    <View style={styles.stack}>
+      {/* Categories Section */}
+      <View style={[styles.panel, shadows.card]}>
+        <Text style={styles.panelTitle}>Danh mục sản phẩm ({categories.length})</Text>
+        <View style={styles.rowWrap}>
+          {categories.map((c) => (
+            <View key={c.id} style={styles.tagItem}>
+              <Text style={styles.tagText}>
+                #{c.id} {c.name} ({c.slug})
+              </Text>
+              <StatusBadge label={c.status} tone={c.status === 'ACTIVE' ? 'success' : 'neutral'} />
+              {isAdmin ? (
+                <>
+                  <EditorialButton
+                    label={c.status === 'ACTIVE' ? 'Ẩn' : 'Bật'}
+                    variant="ghost"
+                    compact
+                    onPress={async () => {
+                      try {
+                        await fashionApi.updateAdminCategory(c.id, {
+                          status: c.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
+                        });
+                        await loadCatalog();
+                      } catch (err) {
+                        showToast('error', handleApiError(err));
+                      }
+                    }}
+                  />
+                  <EditorialButton
+                    label="Xóa"
+                    variant="danger"
+                    compact
+                    onPress={async () => {
+                      try {
+                        await fashionApi.removeAdminCategory(c.id);
+                        showToast('success', `Đã xóa danh mục #${c.id}.`);
+                        await loadCatalog();
+                      } catch (err) {
+                        showToast('error', handleApiError(err));
+                      }
+                    }}
+                  />
+                </>
+              ) : null}
+            </View>
+          ))}
+        </View>
+
+        {isAdmin ? (
+          <View style={styles.inlineForm}>
+            <Text style={styles.subTitle}>Tạo danh mục mới</Text>
+            <View style={styles.formRow}>
+              <View style={{ flex: 1, minWidth: 140 }}>
+                <FieldInput
+                  label="Tên danh mục"
+                  value={catName}
+                  onChangeText={setCatName}
+                  placeholder="Áo kiểu Linen"
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 140 }}>
+                <FieldInput
+                  label="Slug"
+                  value={catSlug}
+                  onChangeText={setCatSlug}
+                  placeholder="ao-kieu-linen"
+                />
+              </View>
+            </View>
+            <EditorialButton
+              label="Tạo danh mục"
+              compact
+              loading={catSaving}
+              onPress={() => void handleCreateCategory()}
+            />
+          </View>
+        ) : null}
+      </View>
+
+      {/* Products Table + Creation */}
+      <View style={[styles.panel, shadows.card]}>
+        <Text style={styles.panelTitle}>Sản phẩm ({products.length})</Text>
+        <View style={styles.listStack}>
+          {products.map((p) => {
+            const selected = p.id === selectedProductId;
+            return (
+              <View
+                key={p.id}
+                style={[styles.productRow, selected && styles.productRowActive]}
+              >
+                <View style={styles.rowInner}>
+                  <Pressable onPress={() => setSelectedProductId(p.id)} style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.boldText}>
+                      #{p.id} · {p.name}
+                    </Text>
+                    <Text style={styles.mutedText}>
+                      Slug: {p.slug} · {p.variants.length} biến thể · {p.images.length} ảnh
+                    </Text>
+                  </Pressable>
+                  <StatusBadge
+                    label={p.status}
+                    tone={p.status === 'ACTIVE' ? 'success' : 'warning'}
+                  />
+                  {isAdmin ? (
+                    <>
+                      <EditorialButton
+                        label={p.status === 'ACTIVE' ? 'Ẩn' : 'Xuất bản'}
+                        variant="secondary"
+                        compact
+                        onPress={() => void handleToggleProductStatus(p)}
+                      />
+                      <EditorialButton
+                        label="Xóa"
+                        variant="danger"
+                        compact
+                        onPress={async () => {
+                          try {
+                            await fashionApi.removeAdminProduct(p.id);
+                            if (selectedProductId === p.id) {
+                              setSelectedProductId(null);
+                            }
+                            showToast('success', `Đã xóa sản phẩm #${p.id}.`);
+                            await loadCatalog();
+                          } catch (err) {
+                            showToast('error', handleApiError(err));
+                          }
+                        }}
+                      />
+                    </>
+                  ) : null}
+                </View>
+              </View>
+            );
+          })}
+        </View>
+
+        {isAdmin ? (
+          <View style={styles.inlineForm}>
+            <Text style={styles.subTitle}>Thêm sản phẩm mới</Text>
+            <FieldInput
+              label="Tên sản phẩm"
+              value={prodName}
+              onChangeText={setProdName}
+              placeholder="Áo Sơ mi Poplin Trắng"
+            />
+            <FieldInput
+              label="Slug (duy nhất)"
+              value={prodSlug}
+              onChangeText={setProdSlug}
+              placeholder="ao-so-mi-poplin-trang"
+            />
+            <FieldInput
+              label="Mô tả"
+              value={prodDesc}
+              onChangeText={setProdDesc}
+              placeholder="Chất liệu thoáng mát..."
+            />
+            <View style={styles.rowWrap}>
+              <Text style={styles.mutedText}>Danh mục:</Text>
+              {categories.map((c) => (
+                <Pressable
+                  key={c.id}
+                  onPress={() => setProdCatId(c.id)}
+                  style={[styles.miniChip, prodCatId === c.id && styles.miniChipActive]}
+                >
+                  <Text style={styles.miniChipText}>{c.name}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.rowWrap}>
+              {(['ACTIVE', 'INACTIVE'] as const).map((st) => (
+                <Pressable
+                  key={st}
+                  onPress={() => setProdStatus(st)}
+                  style={[styles.miniChip, prodStatus === st && styles.miniChipActive]}
+                >
+                  <Text style={styles.miniChipText}>{st}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <EditorialButton
+              label="Tạo sản phẩm"
+              compact
+              loading={prodSaving}
+              onPress={() => void handleCreateProduct()}
+            />
+          </View>
+        ) : null}
+      </View>
+
+      {/* Selected Product Variants, Description & storageKey Images */}
+      {selectedProduct ? (
+        <View style={[styles.panel, shadows.card]}>
+          <Text style={styles.panelTitle}>
+            Chi tiết biến thể & Ảnh: {selectedProduct.name}
+          </Text>
+
+          <FieldInput
+            label="Chỉnh sửa mô tả (Admin & Staff catalog.content.edit)"
+            value={editDesc}
+            onChangeText={setEditDesc}
+            multiline
+          />
+          <EditorialButton
+            label="Lưu mô tả"
+            variant="secondary"
+            compact
+            onPress={() => void handleSaveDescription()}
+          />
+
+          <View style={styles.divider} />
+          <Text style={styles.subTitle}>Biến thể SKU</Text>
+          {detailLoading ? (
+            <StateCard kind="loading" title="Đang tải biến thể..." />
+          ) : !isAdmin ? (
+            <Text style={styles.mutedText}>
+              Quản lý giá và tạo/xóa SKU thuộc quyền Admin (Staff chỉ chỉnh mô tả và ảnh theo Q10).
+            </Text>
+          ) : (
+            <>
+              {variants.length === 0 ? (
+                <StateCard kind="empty" title="Chưa có biến thể nào" />
+              ) : (
+                variants.map((v) => (
+                  <View key={v.id} style={styles.variantRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.boldText}>{v.sku}</Text>
+                      <Text style={styles.mutedText}>
+                        Size {v.size} · {v.color} · {formatVnd(v.price)} · Tồn: {v.stockQuantity}
+                      </Text>
+                    </View>
+                    <StatusBadge
+                      label={v.status}
+                      tone={v.status === 'ACTIVE' ? 'success' : 'neutral'}
+                    />
+                    <EditorialButton
+                      label={v.status === 'ACTIVE' ? 'Tắt' : 'Bật'}
+                      variant="ghost"
+                      compact
+                      onPress={async () => {
+                        try {
+                          await fashionApi.updateAdminVariant(selectedProduct.id, v.id, {
+                            status: v.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
+                          });
+                          await loadProductChildren(selectedProduct.id);
+                          await loadCatalog();
+                        } catch (err) {
+                          showToast('error', handleApiError(err));
+                        }
+                      }}
+                    />
+                    <EditorialButton
+                      label="Xóa"
+                      variant="danger"
+                      compact
+                      onPress={async () => {
+                        try {
+                          await fashionApi.removeAdminVariant(selectedProduct.id, v.id);
+                          showToast('success', `Đã xóa SKU ${v.sku}.`);
+                          await loadProductChildren(selectedProduct.id);
+                          await loadCatalog();
+                        } catch (err) {
+                          showToast('error', handleApiError(err));
+                        }
+                      }}
+                    />
+                  </View>
+                ))
+              )}
+
+              <View style={styles.inlineForm}>
+                <Text style={styles.subTitle}>Thêm biến thể mới (Tồn mặc định = 0)</Text>
+                <FieldInput
+                  label="SKU duy nhất"
+                  value={varSku}
+                  onChangeText={setVarSku}
+                  placeholder="SOI-NEW-BLK-M"
+                />
+                <View style={styles.formRow}>
+                  <View style={{ flex: 1, minWidth: 100 }}>
+                    <FieldInput label="Size" value={varSize} onChangeText={setVarSize} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 110 }}>
+                    <FieldInput label="Màu" value={varColor} onChangeText={setVarColor} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 130 }}>
+                    <FieldInput
+                      label="Giá Decimal"
+                      value={varPrice}
+                      onChangeText={setVarPrice}
+                      placeholder="450000.00"
+                    />
+                  </View>
+                </View>
+                <EditorialButton
+                  label="Thêm biến thể"
+                  compact
+                  loading={varSaving}
+                  onPress={() => void handleCreateVariant()}
+                />
+              </View>
+            </>
+          )}
+
+          <View style={styles.divider} />
+          <Text style={styles.subTitle}>Ảnh sản phẩm (storageKey theo ADR-0004)</Text>
+          <View style={styles.rowWrap}>
+            {images.map((img) => (
+              <View key={img.id} style={styles.imgCard}>
+                <GarmentArtwork uri={img.url} altText={img.altText} height={90} />
+                <Text style={styles.mutedText} numberOfLines={1}>
+                  {img.altText}
+                </Text>
+                <EditorialButton
+                  label="Gỡ ảnh"
+                  variant="ghost"
+                  compact
+                  onPress={async () => {
+                    try {
+                      await fashionApi.removeAdminImage(selectedProduct.id, img.id);
+                      await loadProductChildren(selectedProduct.id);
+                      await loadCatalog();
+                    } catch (err) {
+                      showToast('error', handleApiError(err));
+                    }
+                  }}
+                />
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.inlineForm}>
+            {!fashionApi.isMockMode() && Platform.OS === 'web' ? (
+              <EditorialButton
+                label="Upload ảnh JPEG/PNG từ máy (Live API)"
+                variant="secondary"
+                compact
+                loading={imgSaving}
+                onPress={handleWebFileUpload}
+              />
+            ) : null}
+            {availableKeys.length > 0 ? (
+              <>
+                <Text style={styles.mutedText}>Chọn storageKey mẫu có sẵn:</Text>
+                <View style={styles.rowWrap}>
+                  {availableKeys.map((key) => (
+                    <Pressable
+                      key={key}
+                      onPress={() => setImgKey(key)}
+                      style={[styles.miniChip, imgKey === key && styles.miniChipActive]}
+                    >
+                      <Text style={styles.miniChipText}>{key}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            ) : null}
+            <FieldInput label="storageKey" value={imgKey} onChangeText={setImgKey} />
+            <FieldInput
+              label="Mô tả ảnh (altText)"
+              value={imgAlt}
+              onChangeText={setImgAlt}
+              placeholder="Góc chụp chính diện"
+            />
+            <EditorialButton
+              label="Liên kết ảnh storageKey"
+              compact
+              loading={imgSaving}
+              onPress={() => void handleAddImage()}
+            />
+          </View>
+
+          <View style={styles.divider} />
+          {/* Ghost Mannequin Garment Extraction Studio (Part 2) */}
+          <View style={styles.inlineForm}>
+            <Text style={styles.subTitle}>Tách Trang Phục Ghost Mannequin (AI Studio)</Text>
+            <Text style={styles.mutedText}>
+              Tải ảnh trang phục hoặc người mẫu đang mặc → AI tách sạch người thừa, đặt lên nền
+              trắng #FFFFFF để lưu trực tiếp làm ảnh sản phẩm chuẩn Try-On.
+            </Text>
+            <View style={styles.rowWrap}>
+              {(
+                [
+                  { key: 'upper', label: 'Chỉ tách áo' },
+                  { key: 'full', label: 'Tách cả bộ' },
+                  { key: 'accessories', label: 'Giữ phụ kiện' },
+                ] as const
+              ).map((m) => (
+                <Pressable
+                  key={m.key}
+                  onPress={() => setExtractMode(m.key)}
+                  style={[styles.miniChip, extractMode === m.key && styles.miniChipActive]}
+                >
+                  <Text style={styles.miniChipText}>{m.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <FieldInput
+              label="Prompt tách chi tiết (tùy chọn)"
+              value={extractPrompt}
+              onChangeText={setExtractPrompt}
+              placeholder="Ví dụ: Chỉ tách áo dài lụa, giữ hoa văn sen, bỏ bàn tay..."
+            />
+            <View style={styles.rowWrap}>
+              {Platform.OS === 'web' ? (
+                <EditorialButton
+                  label="Chọn ảnh mẫu để tách"
+                  variant="secondary"
+                  compact
+                  onPress={handlePickExtractSource}
+                />
+              ) : null}
+              <EditorialButton
+                label="Tách trang phục (AI)"
+                compact
+                loading={extractBusy}
+                onPress={() => void handleRunExtractGarment()}
+              />
+            </View>
+            {extractError ? <Text style={styles.extractErr}>{extractError}</Text> : null}
+            <View style={styles.extractPreviewRow}>
+              {extractSource ? (
+                <View style={styles.imgCard}>
+                  <Text style={styles.mutedText}>Ảnh gốc tải lên</Text>
+                  <Image
+                    source={{ uri: extractSource.previewUri }}
+                    style={{ width: '100%', height: 120, borderRadius: radius.xs }}
+                    resizeMode="contain"
+                  />
+                </View>
+              ) : null}
+              {extractedResult ? (
+                <View style={[styles.imgCard, { backgroundColor: '#FFFFFF' }]}>
+                  <Text style={styles.mutedText}>Ghost Mannequin (#FFFFFF)</Text>
+                  <Image
+                    source={{ uri: extractedResult.dataUri }}
+                    style={{ width: '100%', height: 120, borderRadius: radius.xs }}
+                    resizeMode="contain"
+                  />
+                  <EditorialButton
+                    label="Lưu làm ảnh sản phẩm"
+                    compact
+                    loading={imgSaving}
+                    onPress={() => void handleSaveExtractedAsProductImage()}
+                  />
+                </View>
+              ) : null}
+            </View>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  stack: { gap: spacing.lg },
+  panel: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  panelTitle: { fontFamily: typography.serif, fontSize: 19, color: colors.ink },
+  subTitle: { fontFamily: typography.sans, fontSize: 14, fontWeight: '700', color: colors.ink },
+  rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center' },
+  tagItem: {
+    maxWidth: '100%',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.xs,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceSoft,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+  },
+  tagText: { flexShrink: 1, fontFamily: typography.sans, fontSize: 12, color: colors.ink },
+  inlineForm: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: spacing.md,
+    gap: spacing.sm,
+  },
+  formRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  listStack: { gap: spacing.sm },
+  productRow: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceSoft,
+    padding: spacing.md,
+  },
+  productRowActive: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
+  rowInner: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  boldText: { fontFamily: typography.sans, fontSize: 14, fontWeight: '600', color: colors.ink },
+  mutedText: { fontFamily: typography.sans, fontSize: 12, color: colors.muted },
+  miniChip: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+  },
+  miniChipActive: { borderColor: colors.accent, backgroundColor: colors.accentSoft },
+  miniChipText: { fontFamily: typography.sans, fontSize: 12, color: colors.ink },
+  divider: { height: 1, backgroundColor: colors.border, marginVertical: spacing.xs },
+  variantRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceSoft,
+    padding: spacing.md,
+  },
+  imgCard: {
+    width: 148,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceSoft,
+    padding: spacing.sm,
+    gap: 4,
+  },
+  extractPreviewRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  extractErr: { fontFamily: typography.sans, fontSize: 12, color: colors.danger },
+});

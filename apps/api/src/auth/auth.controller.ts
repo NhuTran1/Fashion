@@ -13,11 +13,10 @@ import {
 import { AuthService } from './auth.service';
 import { CredentialsDto } from './credentials.dto';
 import {
-  COOKIE_ATTRIBUTES,
-  COOKIE_NAME,
   WEB_TOKEN_PATTERN,
   csrfToken,
   getWebCookie,
+  getWebCookieConfig,
   requireJson,
   requireNative,
   requireSessionCredentials,
@@ -80,15 +79,10 @@ export class AuthController {
       credentials,
       'web',
     );
+    const { name, attributes } = getWebCookieConfig();
     response.setHeader(
       'Set-Cookie',
-      COOKIE_NAME +
-        '=' +
-        token +
-        '; Max-Age=' +
-        maxAge +
-        '; ' +
-        COOKIE_ATTRIBUTES,
+      name + '=' + token + '; Max-Age=' + maxAge + '; ' + attributes,
     );
     return { user, expiresAt, csrfToken: csrfToken(token) };
   }
@@ -119,9 +113,7 @@ export class AuthController {
     await this.auth.logout(token, channel);
     if (channel === 'native') return;
 
-    response.setHeader(
-      'Set-Cookie',
-      COOKIE_NAME + '=; Max-Age=0; ' + COOKIE_ATTRIBUTES,
-    );
+    const { name, attributes } = getWebCookieConfig();
+    response.setHeader('Set-Cookie', name + '=; Max-Age=0; ' + attributes);
   }
 }

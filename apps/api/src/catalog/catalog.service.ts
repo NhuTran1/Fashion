@@ -5,7 +5,11 @@ import {
 } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { Prisma } from '../generated/prisma/client';
-import { catalogProduct, IMAGE_ORDER } from './catalog-response';
+import {
+  catalogCategory,
+  catalogProduct,
+  IMAGE_ORDER,
+} from './catalog-response';
 import type { ProductListQuery } from './product-list.query';
 
 const MAX_CATALOG_ID = 18_446_744_073_709_551_615n;
@@ -24,6 +28,15 @@ const SORT_SQL = {
 @Injectable()
 export class CatalogService {
   constructor(private readonly database: DatabaseService) {}
+
+  /** Trả danh mục ACTIVE cho màn hình catalog công khai. */
+  async listActiveCategories() {
+    const categories = await this.database.client.category.findMany({
+      where: { status: 'ACTIVE' },
+      orderBy: { id: 'asc' },
+    });
+    return categories.map(catalogCategory);
+  }
 
   /** Chỉ trả sản phẩm công khai và các biến thể ACTIVE, gồm cả hết hàng. */
   async getProduct(productId: string) {

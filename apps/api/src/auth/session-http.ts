@@ -4,9 +4,26 @@ import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { ApiHttpException } from '../api-http.exception';
 
 export const COOKIE_NAME = '__Host-session';
+export const DEV_HTTP_COOKIE_NAME = 'fc_session';
 export const COOKIE_ATTRIBUTES = 'Path=/; HttpOnly; Secure; SameSite=Lax';
+export const DEV_HTTP_COOKIE_ATTRIBUTES = 'Path=/; HttpOnly; SameSite=Lax';
 export const WEB_TOKEN_PATTERN = /^web_[A-Za-z0-9_-]{43}$/;
 const NATIVE_BEARER_PATTERN = /^Bearer (native_[A-Za-z0-9_-]{43})$/i;
+
+/** Cho phép cookie HTTP không cần HTTPS chỉ khi bật cờ dev rõ ràng (không dùng ở production). */
+export function isDevHttpCorsEnabled(): boolean {
+  return (
+    process.env.NODE_ENV !== 'production' &&
+    process.env.AUTH_DEV_HTTP_CORS === 'true'
+  );
+}
+
+/** Trả tên cookie và thuộc tính Set-Cookie tương ứng chế độ strict hoặc dev HTTP. */
+export function getWebCookieConfig(): { name: string; attributes: string } {
+  return isDevHttpCorsEnabled()
+    ? { name: DEV_HTTP_COOKIE_NAME, attributes: DEV_HTTP_COOKIE_ATTRIBUTES }
+    : { name: COOKIE_NAME, attributes: COOKIE_ATTRIBUTES };
+}
 
 export function requireJson(request: IncomingMessage): void {
   const mediaType = request.headers['content-type']
@@ -27,13 +44,20 @@ export function requireWebOrigin(
   const configured = process.env.AUTH_WEB_ORIGIN;
   const trustedOrigin =
     configured && URL.canParse(configured) ? new URL(configured) : undefined;
+  const devHttpCors = isDevHttpCorsEnabled();
+  const fetchSiteAllowed =
+    fetchSite === undefined ||
+    fetchSite === 'same-origin' ||
+    (devHttpCors &&
+      fetchSite === 'same-site' &&
+      origin === trustedOrigin?.origin);
   if (
     !trustedOrigin ||
     !['http:', 'https:'].includes(trustedOrigin.protocol) ||
     configured !== trustedOrigin.origin ||
     ((mode === 'write' || origin !== undefined) &&
       origin !== trustedOrigin.origin) ||
-    (mode === 'read' && fetchSite !== undefined && fetchSite !== 'same-origin')
+    (mode === 'read' && !fetchSiteAllowed)
   ) {
     throw new ApiHttpException(403, code, 'Origin is not allowed.');
   }
@@ -52,7 +76,8 @@ export function requireNative(
 }
 
 export function getWebCookie(request: IncomingMessage): string | undefined {
-  const prefix = COOKIE_NAME + '=';
+  const { name } = getWebCookieConfig();
+  const prefix = name + '=';
   const entries =
     request.headers.cookie?.split(';').map((part) => part.trim()) ?? [];
   const matches = entries.filter((entry) => entry.startsWith(prefix));

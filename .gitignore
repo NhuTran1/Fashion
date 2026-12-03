@@ -21,12 +21,14 @@ Thumbs.db
 !.vscode/extensions.json
 # Local data / uploads / database
 uploads/
-storage/local/
+storage/
+**/storage/local/
 *.sql.gz
 *.dump
 # Python / AI
 __pycache__/
 .venv/
+.pytest_cache/
 .ipynb_checkpoints/
 # Personal learning documents
 /learning/

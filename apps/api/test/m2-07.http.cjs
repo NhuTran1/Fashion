@@ -134,3 +134,39 @@ test('bootstrap rejects invalid APP_PORT', () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /APP_PORT must be an integer from 1 to 65535/);
 });
+
+test('CORS allows only configured AUTH_WEB_ORIGIN for browser preflight', async () => {
+  const previous = process.env.AUTH_WEB_ORIGIN;
+  process.env.AUTH_WEB_ORIGIN = 'http://localhost:8081';
+  try {
+    const allowed = await fetch(url + '/api/v1/health', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:8081',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'Content-Type, X-CSRF-Token',
+      },
+    });
+    assert.equal(allowed.status, 204);
+    assert.equal(
+      allowed.headers.get('access-control-allow-origin'),
+      'http://localhost:8081',
+    );
+    assert.equal(
+      allowed.headers.get('access-control-allow-credentials'),
+      'true',
+    );
+
+    const denied = await fetch(url + '/api/v1/health', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://evil.example.test',
+        'Access-Control-Request-Method': 'POST',
+      },
+    });
+    assert.equal(denied.headers.get('access-control-allow-origin'), null);
+  } finally {
+    if (previous === undefined) delete process.env.AUTH_WEB_ORIGIN;
+    else process.env.AUTH_WEB_ORIGIN = previous;
+  }
+});

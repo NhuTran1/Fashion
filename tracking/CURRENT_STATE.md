@@ -1,6 +1,24 @@
 # CURRENT_STATE — snapshot ngắn cho AI
 
-**Updated:** 2026-11-25 (đã đối chiếu hồ sơ nghiệm thu M6-10, chờ bằng chứng Expo).
+**Updated:** 2026-12-03 (nhánh tích hợp `feat/mvp-a-integration`: hoàn thiện **AI Try-On Studio 2 cột (Light/Dark)** + **Admin Ghost Mannequin Studio** + **Google Colab T4 GPU Notebook (`CatVTON` + `rembg`)** giữ nguyên `TRYON_ENABLED=false` mặc định theo `AC-14`).
+
+**Trạng thái `feat/mvp-a-integration` (IN_PROGRESS / REVIEW, đẩy lên nhánh riêng `origin/feat/mvp-a-integration` — giữ nguyên `main`, `feat/backend-mvp-a`, `feat/frontend-expo-mock`):**
+- **Tích hợp & hoàn thiện MVP A:**
+  - Ghép `apps/api` (`feat/backend-mvp-a`) và `apps/mobile` (`feat/frontend-expo-mock`) vào nhánh `feat/mvp-a-integration` (hai nhánh gốc giữ nguyên).
+  - Bổ sung public `GET /api/v1/categories` (`PublicCategoriesController` → `CatalogService.listActiveCategories`) và CORS theo `AUTH_WEB_ORIGIN` trong `apps/api/src/http.ts`.
+  - Hỗ trợ tùy chọn `AUTH_DEV_HTTP_CORS=true` (chỉ ngoài `production`) trong `apps/api/src/auth/session-http.ts` cho Expo Web dev HTTP khác port, giữ nguyên `__Host-session; Secure` mặc định.
+  - Đồng bộ `apps/mobile/src/api/client.ts` (nhận cả `EXPO_PUBLIC_USE_MOCK` & `EXPO_PUBLIC_USE_MOCK_API`, tự chuẩn hóa `localhost ↔ 127.0.0.1` cho cookie `SameSite=Lax` dev Web), `AuthScreen.tsx`, `AdminCatalogPanel.tsx` (upload ảnh multipart, `parseJsonSafe`, nút Xóa Category/Product/Variant) và bổ sung bộ ảnh studio thật cho *Áo Dài Lụa Ngọc Bích*, *Áo Dài Cách Tân Đỏ Son*, *Sơ mi Linen*, *Áo Thun Heavyweight* (giữ nguyên Mock Mode mặc định).
+- **AI Try-On Studio & Ghost Mannequin (tùy chọn, cô lập `AC-14`):**
+  - **Customer Studio (`apps/mobile/src/screens/customer/TryOnStudioScreen.tsx`):** Bố cục 2 cột song song trên Desktop + cuộn 1 cột trên Mobile, nút **Sáng / Tối**, 3 ô tải ảnh độc lập (**Ô 1 Nhân vật mẫu** hỗ trợ Camera/kéo thả/chọn ảnh + consent `v1`; **Ô 2 Bối cảnh tùy chọn**; **Ô 3 Trang phục Shop** + chọn màu & vùng thử), chọn tỷ lệ `3:4` / `9:16`, ô nhập Prompt bổ sung, sinh **2 ảnh kết quả** với chế độ Trước/Sau, tải PNG và nút Thêm vào giỏ hàng. Không dùng cắt dán 2D giả lên ảnh người dùng ở Mock Mode.
+  - **Admin Ghost Mannequin Studio (`apps/mobile/src/screens/admin/AdminCatalogPanel.tsx`):** Tách trang phục nền trắng `#FFFFFF` (`Chỉ tách áo`, `Tách cả bộ`, `Giữ phụ kiện` + Prompt chi tiết) và lưu trực tiếp làm ảnh sản phẩm chuẩn Try-On.
+  - **Backend Gateway (`apps/api/src/tryon/`) & AI Service (`services/ai/`):** API `/api/v1/tryon/persons`, `/backgrounds`, `/jobs` (trả `2` biến thể kết quả `/result/0`, `/result/1`, timeout `240s`), `/admin/extract-garment` (`AdminWebGuard`), FastAPI gateway `services/ai/app/main.py` (tự đọc `.env`, tách 2 request single-seed 20 bước tránh timeout `100s`/HTTP `524` của Cloudflare Tunnel) và notebook Google Colab T4 GPU miễn phí `services/ai/colab_vton_server.ipynb` (clone từ `huggingface.co/spaces/zhengchong/CatVTON` + `rembg` `birefnet-general` + `await server.serve()`).
+- **Kết quả kiểm thử 2026-12-03:**
+  - `npm run lint --workspace apps/api`, `npm run typecheck --workspace apps/api`, `npm run format:check --workspace apps/api`: PASS (`0` warning/error).
+  - `npm test --workspace apps/api`: PASS 18/18 (`config.unit`, `user-role.unit`, `session-http.unit`, `tryon.unit`, `m2-07.http`, `health.e2e`).
+  - `PYTHONPATH=. .venv/bin/python -m pytest -v` (`services/ai`): PASS 3/3.
+  - `npm run typecheck --workspace apps/mobile`, `verifyMockContracts.ts`, `expo export --platform web`, Playwright Studio E2E (Desktop Light/Dark, Admin Ghost Mannequin, Mobile `390x844`): PASS.
+  - Các suite MySQL `apps/api/test/*.integration.cjs` trong phiên này: **NOT RUN** do Docker Desktop daemon chưa bật.
+
 
 **10-step process:** Chuẩn bị nền tảng triển khai. **PRD v1, M0 và M1 gate đã được phê duyệt.**  
 **Product:** MVP A Customer + Admin → MVP B Staff → AI image try-on độc lập.  
