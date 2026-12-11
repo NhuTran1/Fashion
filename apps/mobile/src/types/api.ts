@@ -353,7 +353,9 @@ export type ExtractTargetMode = 'upper' | 'full' | 'accessories';
 
 export interface TryOnConfig {
   enabled: boolean;
-  provider: 'colab-gpu' | 'fastapi-local' | 'disabled';
+  provider: 'fashn-colab-dev' | 'colab-gpu' | 'fastapi-local' | 'disabled';
+  workerReady?: boolean;
+  flatLayVariants?: { productId: EntityId; variantId: EntityId; imageId: EntityId; category: 'tops' | 'bottoms' }[];
   consentVersion: string;
   imageTtlMinutes: number;
   supportedRatios: TryOnAspectRatio[];

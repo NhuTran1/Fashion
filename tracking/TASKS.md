@@ -122,6 +122,14 @@
 
 ## AI — Independent future track
 
+- [ ] **C1** — Live Camera Try-On cho một áo thun trên Expo Web. **Trạng thái** REVIEW trên `feature/AI`, chờ kiểm thử và nghiệm thu trên thiết bị thật. **Done khi** camera, pose, áo bám điểm neo, làm mượt và cleanup đạt yêu cầu. Đo FPS/P50/P95 tối thiểu 60 giây trên thiết bị, xác minh bundle Web/Android và bàn giao hướng dẫn tự test.
+- [ ] **C2** — Căn cổ, vai, thân và tay áo bằng mesh 2D trong Live Try-On Web. **Trạng thái** REVIEW trên `feature/AI`, chờ kiểm thử trực quan và nghiệm thu trên thiết bị thật. **Done khi** C2 khớp áo tốt hơn C1, chuyển động ổn định, chi phí render chấp nhận được, fallback C1 hoạt động và giới hạn che cẳng tay được xác nhận.
+- [ ] **C2-FIX** — Tinh chỉnh neo áo, cửa tay ngắn và trục gấu trong mesh 13 tam giác. **Trạng thái** REVIEW trên `feature/AI`. **Done khi** ảnh đối chứng cùng đầu vào thể hiện cải thiện ở cổ, vai, tay và gấu, các kiểm tra seam/flip/stretch/jitter và fallback đạt, hiệu năng được xác nhận qua so sánh, chủ dự án nghiệm thu.
+- [ ] **C3.1** — Capture frame gốc và contract `TryOnProvider`. **Trạng thái** REVIEW trên `feature/AI`. Capture → consent → upload → job → result qua API hiện có đạt MOCK_PASS. Chờ chủ dự án nghiệm thu. Kết nối FASHN và một job thật thuộc C3.2.
+- [ ] **C3.1-FIX** — Cuộn vùng xem lại và tải JPEG gốc. **Trạng thái** REVIEW trên `feature/AI`. Ba viewport Chrome mô phỏng đạt, SHA-256 tải xuống trùng multipart mock. Chờ nghiệm thu webcam và Chrome Android thật.
+- [ ] **C3.2-Q** — Ảnh người từ thiết bị và webcam HD. **Trạng thái** REVIEW trên `feature/AI`. Ảnh dọc/EXIF, upload sau consent và HD/fallback đạt MOCK_PASS. Chờ đánh giá ảnh toàn thân từ điện thoại và hiệu năng camera trên thiết bị thật.
+- [ ] **C3.3** — Web Try-On tự nhận ảnh FASHN từ Colab T4 qua gateway dev. **Trạng thái** REVIEW trên `feature/AI`. API/gateway và Web mock đạt. Chờ thiết lập ngrok, Secrets, ảnh flat-lay và xác minh hai job Web thật dùng cùng pipeline.
+
 - [ ] **AI-01** — Research pretrained VTON licenses and VRAM. **Done khi:** Document code/weights license.
 - [ ] **AI-02** — Consent-safe demo garment/person dataset. **Done khi:** Rights/source documented.
 - [ ] **AI-03** — Run Colab inference baseline if GPU available. **Done khi:** True logs or NOT RUN.

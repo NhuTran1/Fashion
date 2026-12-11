@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import {
   BadRequestException,
+  Inject,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -21,12 +22,20 @@ import type {
   TryOnAspectRatio,
   TryOnGarmentType,
 } from './tryon.dto';
+import { TRY_ON_PROVIDER, type TryOnProvider } from './tryon-provider';
+import {
+  readTryOnWorkerDetail,
+  tryOnWorkerBaseUrl,
+} from './worker-tryon.provider';
+import { FashnColabProvider } from './fashn-colab.provider';
 
 export type TryOnJobStatus = 'queued' | 'processing' | 'completed' | 'failed';
 
 export interface TryOnConfigResponse {
   enabled: boolean;
-  provider: 'colab-gpu' | 'fastapi-local' | 'disabled';
+  provider: 'fashn-colab-dev' | 'colab-gpu' | 'fastapi-local' | 'disabled';
+  workerReady?: boolean;
+  flatLayVariants?: { productId: string; variantId: string; imageId: string; category: 'tops' | 'bottoms' }[];
   consentVersion: string;
   imageTtlMinutes: number;
   supportedRatios: readonly TryOnAspectRatio[];
@@ -90,11 +99,25 @@ const DEFAULT_AI_TIMEOUT_MS = 240_000;
 export class TryOnService {
   private readonly tempPhotos = new Map<string, StoredTempPhoto>();
   private readonly jobs = new Map<string, StoredTryOnJob>();
+  private cleanup?: NodeJS.Timeout;
 
   constructor(
     private readonly database: DatabaseService,
     private readonly productStorage: LocalImageStorage,
+    @Inject(TRY_ON_PROVIDER) private readonly provider: TryOnProvider,
   ) {}
+
+  /** Dọn ảnh hết hạn định kỳ khi provider FASHN đang được dùng. */
+  onModuleInit() {
+    if (this.provider instanceof FashnColabProvider) {
+      const prune = async () => { await this.pruneExpired(); await this.pruneOrphans(); };
+      void prune();
+      this.cleanup = setInterval(() => { void prune(); }, 30_000).unref();
+    }
+  }
+
+  /** Dừng lịch dọn ảnh khi ứng dụng đóng. */
+  onModuleDestroy() { clearInterval(this.cleanup); }
 
   /** Kiểm tra cờ TRYON_ENABLED (mặc định tắt hoàn toàn). */
   isEnabled(): boolean {
@@ -103,20 +126,14 @@ export class TryOnService {
 
   /** Thư mục lưu tạm ảnh người dùng, bối cảnh và kết quả Try-On. */
   private storageRoot(): string {
-    return resolve(process.env.TRYON_STORAGE_DIR ?? 'storage/local/tryon-temp');
+    return resolve(process.env.TRYON_STORAGE_DIR ?? 'storage/local/tryon-temp',
+      this.provider instanceof FashnColabProvider ? 'fashn-colab-dev' : '.');
   }
 
   /** Thời hạn sống (TTL) tính bằng phút trước khi tự xóa ảnh tạm. */
   private ttlMinutes(): number {
     const raw = Number(process.env.TRYON_IMAGE_TTL_MINUTES ?? '30');
     return Number.isFinite(raw) && raw > 0 ? Math.min(raw, 1440) : 30;
-  }
-
-  /** URL worker FastAPI nội bộ nối tới Colab GPU hoặc local worker. */
-  private aiBaseUrl(): string {
-    return (
-      process.env.AI_SERVICE_URL?.trim() || 'http://127.0.0.1:8000'
-    ).replace(/\/$/, '');
   }
 
   /** Giới hạn timeout chờ suy luận AI (mặc định 240 giây để Colab T4 khởi động không bị ngắt sớm). */
@@ -130,17 +147,20 @@ export class TryOnService {
   /** Trả cấu hình khả dụng của tính năng AI Try-On cho ứng dụng khách. */
   getConfig(): TryOnConfigResponse {
     const enabled = this.isEnabled();
+    const fashn = enabled && this.provider instanceof FashnColabProvider ? this.provider : undefined;
     const hasColab = Boolean(process.env.COLAB_VTON_URL?.trim());
     return {
       enabled,
       provider: !enabled
         ? 'disabled'
-        : hasColab
+        : fashn ? 'fashn-colab-dev' : hasColab
           ? 'colab-gpu'
           : 'fastapi-local',
       consentVersion: 'v1',
       imageTtlMinutes: this.ttlMinutes(),
       supportedRatios: ['3:4', '9:16'],
+      ...(fashn ? { workerReady: fashn.ready, flatLayVariants: fashn.assets.map(({ productId, variantId, imageId, category }) =>
+        ({ productId, variantId, imageId, category })) } : {}),
     };
   }
 
@@ -169,6 +189,22 @@ export class TryOnService {
           await rm(variant.filePath, { force: true }).catch(() => undefined);
         }
       }
+    }
+  }
+
+  /** Dọn tệp ngẫu nhiên từ phiên FASHN cũ sau TTL, kể cả khi API đã khởi động lại. */
+  private async pruneOrphans() {
+    const root = this.storageRoot();
+    const cutoff = Date.now() - this.ttlMinutes() * 60_000;
+    const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+    const retained = new Set([...this.tempPhotos.values()].map((item) => item.filePath));
+    for (const job of this.jobs.values()) for (const result of job.results) retained.add(result.filePath);
+    for (const entry of entries) {
+      if (!entry.isFile() || !/^(?:person|bg|result-[01])-[a-f0-9-]{36}\.(?:png|jpg)$/.test(entry.name)) continue;
+      const path = resolve(root, entry.name);
+      if (retained.has(path)) continue;
+      const info = await stat(path).catch(() => undefined);
+      if (info && info.mtimeMs < cutoff) await rm(path, { force: true }).catch(() => undefined);
     }
   }
 
@@ -250,10 +286,19 @@ export class TryOnService {
       background = foundBg;
     }
 
+    const fashn = this.provider instanceof FashnColabProvider ? this.provider : undefined;
+    if (fashn && !fashn.ready) throw new ServiceUnavailableException({ code: 'AI_WORKER_OFFLINE', message: 'AI Worker Offline.' });
+    if (fashn && (dto.backgroundImageKey || dto.prompt?.trim())) {
+      throw new BadRequestException('FASHN dev nhận ảnh người và ảnh trang phục. Hãy bỏ ảnh nền và prompt.');
+    }
+    const asset = fashn?.assets.find((item) => item.variantId === dto.variantId && item.productId === dto.productId);
+    if (fashn && !asset) throw new BadRequestException('Cần xác nhận ảnh flat-lay cho biến thể này.');
     const garmentMeta = await this.lookupGarment(
       BigInt(dto.productId),
       BigInt(dto.variantId),
+      asset,
     );
+    if (asset && !garmentMeta.imageBytes) throw new BadRequestException('Ảnh flat-lay đã xác nhận không khả dụng.');
 
     const nowIso = new Date().toISOString();
     const jobId = randomUUID();
@@ -263,7 +308,7 @@ export class TryOnService {
       userId,
       productId: dto.productId,
       variantId: dto.variantId,
-      garmentType: dto.garmentType,
+      garmentType: asset ? (asset.category === 'tops' ? 'upper_body' : 'lower_body') : dto.garmentType,
       aspectRatio,
       prompt: dto.prompt?.trim() || undefined,
       status: 'queued',
@@ -329,7 +374,7 @@ export class TryOnService {
 
     let response: Response;
     try {
-      response = await fetch(`${this.aiBaseUrl()}/garment/extract`, {
+      response = await fetch(`${tryOnWorkerBaseUrl()}/garment/extract`, {
         method: 'POST',
         body: form,
         signal: AbortSignal.timeout(this.aiTimeoutMs()),
@@ -341,7 +386,7 @@ export class TryOnService {
     }
 
     if (!response.ok) {
-      const detail = await this.readSafeWorkerDetail(response);
+      const detail = await readTryOnWorkerDetail(response);
       throw new ServiceUnavailableException(
         detail ||
           `AI worker không thể tách trang phục (HTTP ${response.status}).`,
@@ -389,6 +434,7 @@ export class TryOnService {
   private async lookupGarment(
     productId: bigint,
     variantId: bigint,
+    asset?: { imageId: string; categorySlug: string },
   ): Promise<{
     name: string;
     color: string;
@@ -404,7 +450,7 @@ export class TryOnService {
           id: variantId,
           productId,
           status: 'ACTIVE',
-          product: { status: 'ACTIVE', category: { status: 'ACTIVE' } },
+          product: { status: 'ACTIVE', category: { status: 'ACTIVE', ...(asset ? { slug: asset.categorySlug } : {}) } },
         },
         select: {
           color: true,
@@ -412,6 +458,7 @@ export class TryOnService {
             select: {
               name: true,
               images: {
+                ...(asset ? { where: { id: BigInt(asset.imageId) } } : {}),
                 take: 1,
                 orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
                 select: { storageKey: true },
@@ -427,6 +474,7 @@ export class TryOnService {
       const stored = key
         ? await this.productStorage.read(key).catch(() => undefined)
         : undefined;
+      if (stored && asset) validateUpload({ originalname: key!, mimetype: stored.contentType, buffer: stored.bytes });
       return {
         name: variant.product.name,
         color: variant.color,
@@ -438,20 +486,7 @@ export class TryOnService {
     }
   }
 
-  private async readSafeWorkerDetail(
-    response: Response,
-  ): Promise<string | undefined> {
-    try {
-      const json = (await response.json()) as { detail?: unknown };
-      if (typeof json.detail === 'string' && json.detail.length <= 240) {
-        return json.detail;
-      }
-    } catch {
-      // Ignore non-JSON error bodies
-    }
-    return undefined;
-  }
-
+  /** Giao ảnh cho provider và chỉ công bố kết quả sau khi lưu đủ các biến thể. */
   private async processJob(
     job: StoredTryOnJob,
     person: StoredTempPhoto,
@@ -463,89 +498,76 @@ export class TryOnService {
       imageMime?: string;
     },
   ): Promise<void> {
-    job.status = 'processing';
-    job.updatedAt = new Date().toISOString();
+    const onProcessing = () => {
+      job.status = 'processing';
+      job.updatedAt = new Date().toISOString();
+    };
+    const queued = this.provider instanceof FashnColabProvider;
+    if (!queued) onProcessing();
 
+    const storedVariants: StoredResultVariant[] = [];
     try {
-      const personBytes = await readFile(person.filePath);
-      const form = new FormData();
-      form.append(
-        'person_image',
-        new Blob([new Uint8Array(personBytes)], { type: person.contentType }),
-        basename(person.filePath),
+      const timeout = queued ? Math.max(0, Math.min(this.aiTimeoutMs(),
+        job.expiresAtMs - Date.now(), person.expiresAtMs - Date.now())) : this.aiTimeoutMs();
+      const photos = await this.provider.generate(
+        {
+          ...(queued ? { jobId: job.id, onProcessing } : {}),
+          personImage: {
+            bytes: await readFile(person.filePath),
+            contentType: person.contentType,
+            filename: basename(person.filePath),
+          },
+          backgroundImage: background
+            ? {
+                bytes: await readFile(background.filePath),
+                contentType: background.contentType,
+                filename: basename(background.filePath),
+              }
+            : undefined,
+          garment: {
+            name: garment.name,
+            color: garment.color,
+            image: garment.imageBytes
+              ? {
+                  bytes: garment.imageBytes,
+                  contentType: garment.imageMime ?? 'image/jpeg',
+                }
+              : undefined,
+          },
+          config: {
+            garmentType: job.garmentType,
+            aspectRatio: job.aspectRatio,
+            prompt: job.prompt,
+          },
+        },
+        AbortSignal.timeout(Math.floor(timeout)),
       );
-      if (background) {
-        const bgBytes = await readFile(background.filePath);
-        form.append(
-          'background_image',
-          new Blob([new Uint8Array(bgBytes)], { type: background.contentType }),
-          basename(background.filePath),
-        );
+      const images = photos.filter(({ bytes }) => bytes.length > 0).slice(0, 2);
+      if (images.length === 0) {
+        throw new Error('Dịch vụ AI không trả về ảnh kết quả hợp lệ.');
       }
-      if (garment.imageBytes) {
-        form.append(
-          'garment_image',
-          new Blob([new Uint8Array(garment.imageBytes)], {
-            type: garment.imageMime ?? 'image/jpeg',
-          }),
-          'garment.jpg',
-        );
-      }
-      form.append('garment_type', job.garmentType);
-      form.append('garment_name', garment.name);
-      form.append('garment_color', garment.color);
-      form.append('aspect_ratio', job.aspectRatio);
-      form.append('prompt', job.prompt ?? '');
+      if (job.expiresAtMs <= Date.now()) return;
 
-      const response = await fetch(`${this.aiBaseUrl()}/tryon/infer`, {
-        method: 'POST',
-        body: form,
-        signal: AbortSignal.timeout(this.aiTimeoutMs()),
-      });
-      if (!response.ok) {
-        const detail = await this.readSafeWorkerDetail(response);
-        throw new Error(detail || `AI worker HTTP ${response.status}`);
-      }
-
-      const contentType = response.headers.get('content-type') || '';
       const root = this.storageRoot();
       await mkdir(root, { recursive: true });
-
-      const storedVariants: StoredResultVariant[] = [];
-      if (contentType.includes('application/json')) {
-        const data = (await response.json()) as {
-          images_base64?: string[];
-          mime_type?: string;
-        };
-        const mime = data.mime_type || 'image/png';
-        const list = (data.images_base64 ?? []).slice(0, 2);
-        for (let idx = 0; idx < list.length; idx += 1) {
-          const buf = Buffer.from(list[idx], 'base64');
-          if (buf.length === 0) continue;
-          const resultPath = resolve(root, `result-${idx}-${job.id}.png`);
-          await writeFile(resultPath, buf);
-          storedVariants.push({ filePath: resultPath, contentType: mime });
-        }
-      } else {
-        const raw = Buffer.from(await response.arrayBuffer());
-        if (raw.length > 0) {
-          const resultPath = resolve(root, `result-0-${job.id}.png`);
-          await writeFile(resultPath, raw);
-          storedVariants.push({
-            filePath: resultPath,
-            contentType: contentType || 'image/png',
-          });
-        }
+      for (const [index, { bytes, contentType }] of images.entries()) {
+        const filePath = resolve(root, `result-${index}-${job.id}.png`);
+        storedVariants.push({ filePath, contentType });
+        await writeFile(filePath, bytes);
       }
-
-      if (storedVariants.length === 0) {
-        throw new Error('Dịch vụ AI không trả về ảnh kết quả hợp lệ.');
+      if (job.expiresAtMs <= Date.now()) {
+        throw new Error('Job Try-On đã hết hạn.');
       }
 
       job.results = storedVariants;
       job.status = 'completed';
       job.updatedAt = new Date().toISOString();
     } catch (error) {
+      await Promise.all(
+        storedVariants.map(({ filePath }) =>
+          rm(filePath, { force: true }).catch(() => undefined),
+        ),
+      );
       job.status = 'failed';
       const rawMessage = error instanceof Error ? error.message : '';
       if (
@@ -555,7 +577,7 @@ export class TryOnService {
           rawMessage.toLowerCase().includes('timeout'))
       ) {
         job.errorMessage =
-          'Colab GPU xử lý quá 240 giây (timeout). Hãy kiểm tra tab Colab vẫn đang chạy hoặc chạy thử lại lần 2 (nhanh hơn lần đầu).';
+          'Dịch vụ AI Try-On xử lý quá thời hạn. Vui lòng thử lại.';
       } else {
         job.errorMessage =
           rawMessage && rawMessage.length <= 220

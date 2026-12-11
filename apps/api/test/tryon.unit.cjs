@@ -14,11 +14,14 @@ const { LocalImageStorage } = require('../dist/catalog/image-storage');
 const { DatabaseService } = require('../dist/database/database.service');
 const { configureHttp } = require('../dist/http');
 const { TryOnController } = require('../dist/tryon/tryon.controller');
+const { TRY_ON_PROVIDER } = require('../dist/tryon/tryon-provider');
 const { TryOnService } = require('../dist/tryon/tryon.service');
+const { WorkerTryOnProvider } = require('../dist/tryon/worker-tryon.provider');
 
 const CUST_1_TOKEN = `native_${'a'.repeat(43)}`;
 const CUST_2_TOKEN = `native_${'b'.repeat(43)}`;
 const ADMIN_WEB_TOKEN = `web_${'c'.repeat(43)}`;
+const CUST_1_WEB_TOKEN = `web_${'d'.repeat(43)}`;
 
 const SESSIONS = {
   [CUST_1_TOKEN]: {
@@ -49,6 +52,7 @@ const SESSIONS = {
     },
   },
 };
+SESSIONS[CUST_1_WEB_TOKEN] = SESSIONS[CUST_1_TOKEN];
 
 function makeSamplePng(r = 32, g = 140, b = 82) {
   const png = new PNG({ width: 16, height: 16 });
@@ -113,7 +117,7 @@ async function startMockAiServer() {
   };
 }
 
-function buildTestModule(tempDir) {
+function buildTestModule(tempDir, options = {}) {
   const { Module } = require('@nestjs/common');
   const authStub = {
     async requireActiveSession(token) {
@@ -122,8 +126,8 @@ function buildTestModule(tempDir) {
       return hit;
     },
   };
-  const dbStub = { client: {} };
-  const storageStub = new LocalImageStorage();
+  const dbStub = { client: options.db ?? {} };
+  const storageStub = options.storage ?? new LocalImageStorage();
 
   class TestModule {}
   Module({
@@ -133,9 +137,10 @@ function buildTestModule(tempDir) {
       { provide: DatabaseService, useValue: dbStub },
       { provide: LocalImageStorage, useValue: storageStub },
       AdminWebGuard,
+      TryOnService,
       {
-        provide: TryOnService,
-        useFactory: () => new TryOnService(dbStub, storageStub),
+        provide: TRY_ON_PROVIDER,
+        useValue: options.provider ?? new WorkerTryOnProvider(),
       },
     ],
   })(TestModule);
@@ -182,6 +187,162 @@ test('AC-14: TRYON_ENABLED=false isolates TryOn/Extract (503) while health retur
     await app.close();
     rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test('C3.1 MOCK: Web upload consent, validation, provider contract and private results', async (t) => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'tryon-capture-'));
+  const prevEnv = {
+    TRYON_ENABLED: process.env.TRYON_ENABLED,
+    TRYON_STORAGE_DIR: process.env.TRYON_STORAGE_DIR,
+    AUTH_WEB_ORIGIN: process.env.AUTH_WEB_ORIGIN,
+    DATABASE_URL: process.env.DATABASE_URL,
+  };
+  process.env.TRYON_ENABLED = 'true';
+  process.env.AUTH_WEB_ORIGIN = 'http://localhost:8081';
+  process.env.DATABASE_URL = 'mysql://mock:mock@127.0.0.1:3306/test';
+
+  const captured = makeSamplePng();
+  const garment = makeSamplePng(40, 40, 40);
+  const outcome = makeSamplePng(23, 85, 174);
+  const calls = [];
+  let release;
+  const waiting = new Promise((resolve) => {
+    release = resolve;
+  });
+  const app = await NestFactory.create(
+    buildTestModule(tempDir, {
+      db: {
+        productVariant: {
+          findFirst: async ({ where }) => {
+            assert.equal(where.productId, 109n);
+            assert.equal(where.id, 1023n);
+            return {
+              color: 'Đen',
+              product: { name: 'Áo thun', images: [{ storageKey: 'tee.png' }] },
+            };
+          },
+        },
+      },
+      storage: {
+        read: async (key) => {
+          assert.equal(key, 'tee.png');
+          return { bytes: garment, contentType: 'image/png' };
+        },
+      },
+      provider: {
+        generate(input, signal) {
+          calls.push({ input, signal });
+          return waiting;
+        },
+      },
+    }),
+    { logger: false },
+  );
+  t.after(async () => {
+    release([{ bytes: outcome, contentType: 'image/png' }]);
+    await app.close();
+    for (const [key, value] of Object.entries(prevEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(tempDir, { recursive: true, force: true });
+  });
+  configureHttp(app);
+  await app.listen(0, '127.0.0.1');
+  const base = `${await app.getUrl()}/api/v1/tryon`;
+  const { csrfToken } = require('../dist/auth/session-http');
+  const cookie = { Cookie: `__Host-session=${CUST_1_WEB_TOKEN}` };
+  const origin = { Origin: 'http://localhost:8081' };
+  const web = {
+    ...cookie,
+    ...origin,
+    'X-CSRF-Token': csrfToken(CUST_1_WEB_TOKEN),
+  };
+  const other = { Authorization: `Bearer ${CUST_2_TOKEN}` };
+  const upload = (headers, bytes = captured) => {
+    const form = new FormData();
+    form.append('consent', 'true');
+    form.append(
+      'file',
+      new Blob([bytes], { type: 'image/png' }),
+      'capture.png',
+    );
+    return fetch(`${base}/persons`, { method: 'POST', headers, body: form });
+  };
+
+  assert.equal((await upload({ ...cookie, ...origin })).status, 403);
+  assert.equal(
+    (await upload({ ...web, Origin: 'https://untrusted.example.test' })).status,
+    403,
+  );
+  assert.equal(
+    (await upload(web, Buffer.from('invalid image bytes'))).status,
+    415,
+  );
+  assert.equal(
+    (await upload(web, Buffer.alloc(5 * 1024 * 1024 + 1))).status,
+    413,
+  );
+  assert.equal(calls.length, 0);
+
+  const uploaded = await upload(web);
+  assert.equal(uploaded.status, 201);
+  const { key } = await uploaded.json();
+  const create = await fetch(`${base}/jobs`, {
+    method: 'POST',
+    headers: { ...web, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      personImageKey: key,
+      productId: '109',
+      variantId: '1023',
+      garmentType: 'upper_body',
+      aspectRatio: '3:4',
+    }),
+  });
+  assert.equal(create.status, 202);
+  let job = await create.json();
+  assert.equal(job.status, 'processing');
+  assert.equal(job.resultUrls, undefined);
+
+  const jobPath = `${base}/jobs/${job.id}`;
+  assert.equal((await fetch(jobPath, { headers: other })).status, 404);
+  const progress = await fetch(jobPath, { headers: { ...cookie, ...origin } });
+  assert.equal(progress.status, 200);
+  assert.equal((await progress.json()).status, 'processing');
+  assert.equal(calls.length, 1);
+  const [{ input, signal }] = calls;
+  assert.ok(signal instanceof AbortSignal);
+  assert.deepEqual(input.personImage.bytes, captured);
+  assert.deepEqual(input.garment.image, {
+    bytes: garment,
+    contentType: 'image/png',
+  });
+  assert.deepEqual(input.config, {
+    garmentType: 'upper_body',
+    aspectRatio: '3:4',
+    prompt: undefined,
+  });
+
+  release([{ bytes: outcome, contentType: 'image/png' }]);
+  for (
+    let attempts = 0;
+    attempts < 30 && job.status === 'processing';
+    attempts += 1
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const response = await fetch(jobPath, {
+      headers: { ...cookie, ...origin },
+    });
+    job = await response.json();
+  }
+  assert.equal(job.status, 'completed');
+  const [url] = job.resultUrls;
+  const imageUrl = new URL(url, base);
+  assert.equal((await fetch(imageUrl, { headers: other })).status, 404);
+  const result = await fetch(imageUrl, { headers: { ...cookie, ...origin } });
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await result.arrayBuffer()), outcome);
 });
 
 test('Studio TryOn supports 2 variants, background, 9:16 ratio, ownership, and Admin Ghost Mannequin extract', async () => {

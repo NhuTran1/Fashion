@@ -19,6 +19,7 @@ export type AppRoute =
   | { name: 'catalog'; view?: 'home' | 'products' }
   | { name: 'product'; productId: EntityId; initialColor?: string }
   | { name: 'tryon'; productId?: EntityId; variantId?: EntityId; initialColor?: string }
+  | { name: 'live-tryon' }
   | { name: 'cart' }
   | { name: 'checkout' }
   | { name: 'order-success'; order: Order; replayed: boolean }

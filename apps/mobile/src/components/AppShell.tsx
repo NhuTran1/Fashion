@@ -21,6 +21,7 @@ import {
   OrderSuccessScreen,
 } from '../screens/customer/CartCheckoutScreens';
 import { CatalogScreen } from '../screens/customer/CatalogScreen';
+import { LiveTryOnScreen } from '../screens/customer/LiveTryOnScreen';
 import { OrderDetailScreen, OrdersListScreen } from '../screens/customer/OrdersScreens';
 import { ProductDetailScreen } from '../screens/customer/ProductDetailScreen';
 import { AddressesScreen, ProfileScreen } from '../screens/customer/ProfileAddressesScreens';
@@ -55,6 +56,7 @@ export function AppShell(): React.ReactElement {
     toast,
     nextFault,
     navigate,
+    goBack,
     clearToast,
     armFault,
     resetDemoData,
@@ -271,7 +273,7 @@ export function AppShell(): React.ReactElement {
               />
               <NavTab
                 label="Thử đồ AI"
-                active={route.name === 'tryon'}
+                active={route.name === 'tryon' || route.name === 'live-tryon'}
                 onPress={() => navigate({ name: 'tryon' })}
               />
               {user?.role === 'CUSTOMER' ? (
@@ -383,6 +385,9 @@ export function AppShell(): React.ReactElement {
             initialProductId={route.productId}
             initialColor={route.initialColor}
           />
+        ) : null}
+        {Platform.OS === 'web' && route.name === 'live-tryon' ? (
+          <LiveTryOnScreen onBack={goBack} />
         ) : null}
         {route.name === 'auth' ? <AuthScreen initialMode={route.mode} /> : null}
         {route.name === 'profile' ? <ProfileScreen /> : null}
