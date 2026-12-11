@@ -38,7 +38,11 @@ STORE_LOCATION_LABEL=Kho SỞI
 
 ## Xem sản phẩm nhiều góc
 
-Trong Admin, tải ảnh thật mặt trước, mặt sau và các góc bên. Đặt mô tả dạng `Mặt trước | Đen`, `Mặt sau | Đen` với màu trùng tên biến thể. Xếp ảnh mặt trước lên đầu để trang sản phẩm và phòng thử dùng đúng mặt ảnh. Trong trang chi tiết, chọn màu rồi bấm **Góc tiếp theo**, lướt ngang hoặc bấm ảnh thu nhỏ. Có thể đổi góc trong màn hình phóng to. Để trình diễn xoay vòng, tải một dãy ảnh chụp quanh cùng sản phẩm và xếp liên tiếp theo góc. Sản phẩm chỉ có một ảnh sẽ hiển thị một góc.
+Trong Admin, tải ảnh thật mặt trước, mặt sau và các góc bên. Đặt mô tả dạng `Mặt trước | Đen`, `Mặt sau | Đen` với màu trùng tên biến thể. Xếp ảnh mặt trước lên đầu để trang sản phẩm và phòng thử dùng đúng mặt ảnh. Trong trang chi tiết, chọn màu rồi bấm **Góc tiếp theo**, lướt ngang hoặc bấm ảnh thu nhỏ. Có thể đổi góc trong màn hình phóng to. Để bật **Xem 360°**, tải 12 ảnh thật cho mỗi màu, chụp đều cách 30° từ 0° đến 330°. Đặt mô tả như `0° | Đen`, `30° | Đen`, …, `180° | Đen` cho mặt sau. Web sắp xếp ảnh theo số độ. Nút 360° hiện khi có ít nhất 8 góc riêng, có 0° và 180°, và khoảng cách giữa hai góc liên tiếp tối đa 60°. Sản phẩm có ít ảnh vẫn dùng bộ ảnh thường.
+
+## Thử áo mẫu qua camera
+
+Trên Web, mở **Thử đồ AI → Thử áo qua camera → Bật camera** và cấp quyền. MediaPipe theo dõi vai và hông ngay trên trình duyệt để đặt áo mẫu vào khung hình. Ảnh từ camera chỉ được gửi khi Customer chủ động chụp, chọn trang phục trong catalog và xác nhận. Luồng tạo ảnh từ món thật dùng worker FASHN hiện có. Xem [cách chạy worker](../services/ai/README.md).
 
 ## Phạm vi còn mở
 

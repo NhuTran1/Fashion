@@ -520,6 +520,14 @@ export function TryOnStudioScreen({
           </View>
         </View>
         <View style={styles.headerRight}>
+          {Platform.OS === 'web' ? (
+            <EditorialButton
+              label="Thử áo qua camera"
+              variant="secondary"
+              compact
+              onPress={() => navigate({ name: 'live-tryon' })}
+            />
+          ) : null}
           <StatusBadge
             label={statusBadgeLabel}
             tone={config?.enabled ? 'success' : 'warning'}

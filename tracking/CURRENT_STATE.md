@@ -1,5 +1,10 @@
 # CURRENT_STATE — snapshot ngắn cho AI
 
+**Ghép nhánh thử đồ và xem sản phẩm 360° — REVIEW**
+
+- Đã rà `origin/feature/AI` tại `9da7942`. Ghép xem áo mẫu qua camera và phần chụp ảnh xác nhận gửi từ Web. Luồng sinh ảnh tiếp tục dùng worker FastAPI/FASHN đã tích hợp. Gateway Colab/ngrok thử nghiệm và cấu hình phụ thuộc tệp Drive riêng được giữ trên nhánh nguồn.
+- Chi tiết sản phẩm xem 360° theo bộ góc thật của từng màu. Bộ thiếu các góc cần thiết dùng thư viện ảnh thường. Xem [cách gắn nhãn và tự thử](../docs/12-TRO-LY-VA-VAN-HANH-DEMO.md).
+
 **Cập nhật demo 2026-12-11 — REVIEW**
 
 - Thêm chat nổi cho khu vực cửa hàng. Trợ lý lọc loại sản phẩm, màu, chất liệu, giá và tồn trên catalog, hướng dẫn đổi trả từ đơn đã giao và mở đúng biến thể được gợi ý. Chưa có khóa Groq trong môi trường dev.

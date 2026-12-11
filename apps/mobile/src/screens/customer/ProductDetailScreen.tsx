@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { fashionApi } from '../../api/client';
+import { ProductSpinViewer } from '../../components/ProductSpinViewer';
 import { SizeAdvice } from '../../components/SizeAdvice';
 import { FadeSlideIn } from '../../components/Motion';
 import {
@@ -19,7 +20,7 @@ import {
   typography,
 } from '../../theme/tokens';
 import { ApiClientError, EntityId, Product, Review, TryOnConfig, Variant } from '../../types/api';
-import { productAngleImages } from '../../utils/product-images';
+import { productAngleImages, productSpinFrames } from '../../utils/product-images';
 import { tryOnStatusMessage } from '../../utils/tryon-readiness';
 import { formatDateTime, formatVnd } from '../../utils/format';
 
@@ -48,6 +49,7 @@ export function ProductDetailScreen({
 
   const [selectedImageId, setSelectedImageId] = useState<EntityId>();
   const [showFullImage, setShowFullImage] = useState(false);
+  const [showSpin, setShowSpin] = useState(false);
   const [related, setRelated] = useState<Product[]>([]);
   const [saved, setSaved] = useState<boolean>();
   const [savingFavorite, setSavingFavorite] = useState(false);
@@ -64,6 +66,11 @@ export function ProductDetailScreen({
     () => productAngleImages(product?.images ?? [], selectedColor),
     [product?.images, selectedColor],
   );
+  const spinFrames = useMemo(() => productSpinFrames(
+    product?.images ?? [],
+    selectedColor,
+    new Set(product?.variants.map(({ color }) => color)).size === 1,
+  ), [product, selectedColor]);
   const activeAngle = Math.max(0, gallery.findIndex((image) => image.id === selectedImageId));
   /** Chuyển sang góc liền kề, quay lại đầu khi hết ảnh. */
   const shiftAngle = useCallback((step: number) => {
@@ -89,6 +96,7 @@ export function ProductDetailScreen({
     try {
       const data = await fashionApi.getProduct(productId);
       setProduct(data);
+      setShowSpin(false);
       const colorPreferred = initialColor
         ? data.variants.find((v) => v.color === initialColor && v.stockQuantity > 0) ??
           data.variants.find((v) => v.color === initialColor)
@@ -310,6 +318,9 @@ export function ProductDetailScreen({
               />
             </View>
             {angleControls}
+            {spinFrames.length ? (
+              <EditorialButton label="Xem 360°" variant="secondary" compact onPress={() => setShowSpin(true)} />
+            ) : null}
             {activeImage ? (
               <EditorialButton label="Phóng to ảnh" variant="ghost" compact onPress={() => setShowFullImage(true)} />
             ) : null}
@@ -608,6 +619,9 @@ export function ProductDetailScreen({
             ))}
           </View>
         </View>
+      ) : null}
+      {showSpin && spinFrames.length ? (
+        <ProductSpinViewer key={selectedColor} frames={spinFrames} onClose={() => setShowSpin(false)} />
       ) : null}
       <Modal visible={showFullImage && Boolean(activeImage)} transparent animationType="fade"
         onRequestClose={() => setShowFullImage(false)}>

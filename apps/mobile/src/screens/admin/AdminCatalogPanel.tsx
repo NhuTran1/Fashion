@@ -760,7 +760,7 @@ export function AdminCatalogPanel(): React.ReactElement {
             <FieldInput label="Mô tả ảnh mới" value={imgAlt} onChangeText={setImgAlt}
               placeholder="Chính diện | Đen" maxLength={255} />
             <Text style={styles.mutedText}>
-              Đặt mô tả theo mẫu Mặt trước | Đen, Mặt sau | Đen, Góc trái | Đen. Thứ tự ảnh là thứ tự khách xem khi đổi góc.
+              Đặt mô tả theo mẫu Mặt trước | Đen, Mặt sau | Đen, Góc trái | Đen. Để bật xem 360°, chụp một vòng và đặt nhãn 0° | Đen, 30° | Đen, …, 330° | Đen. Gồm ảnh chính diện 0° và mặt sau 180°.
             </Text>
             {fashionApi.isMockMode() ? (
               <>
