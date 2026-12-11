@@ -3,6 +3,8 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
+  HttpCode,
   ForbiddenException,
   Get,
   Header,
@@ -14,7 +16,7 @@ import {
 import { hasUserRole } from '../users/user-role.policy';
 import { CreateAddressDto, UpdateAddressDto } from './address.dto';
 import { AuthService, publicUser } from './auth.service';
-import { MeService } from './me.service';
+import { MeService, storeLocation } from './me.service';
 import { requireJson, requireSessionCredentials } from './session-http';
 
 const MAX_ADDRESS_ID = 18_446_744_073_709_551_615n;
@@ -41,6 +43,12 @@ export class MeController {
     const { token, channel } = requireSessionCredentials(request, 'read');
     const session = await this.auth.requireActiveSession(token, channel);
     return publicUser(session.user);
+  }
+
+  /** Trả mốc dùng để xem khoảng cách trước khi chọn điểm giao. */
+  @Get('address-origin')
+  addressOrigin() {
+    return storeLocation();
   }
 
   /** Liệt kê địa chỉ thuộc Customer trong phiên hiện tại. */
@@ -72,6 +80,19 @@ export class MeController {
     const userId = await this.requireCustomerId(request, 'write');
     requireJson(request);
     return this.me.updateAddress(userId, parseAddressId(addressId), body);
+  }
+
+  /** Xóa địa chỉ riêng của Customer. Đơn cũ tiếp tục dùng địa chỉ snapshot. */
+  @Delete('addresses/:addressId')
+  @HttpCode(204)
+  async removeAddress(
+    @Req() request: IncomingMessage,
+    @Param('addressId') addressId: string,
+  ) {
+    await this.me.removeAddress(
+      await this.requireCustomerId(request, 'write'),
+      parseAddressId(addressId),
+    );
   }
 
   /** Lấy ID chủ sở hữu từ phiên và kiểm tra quyền Customer. */

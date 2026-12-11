@@ -18,25 +18,20 @@ import {
   ExtractedGarmentResult,
   ExtractTargetMode,
   Product,
-  ProductImage,
   UploadFileInput,
-  Variant,
 } from '../../types/api';
 import { formatVnd } from '../../utils/format';
 
 /** Admin/Staff catalog panel managing Categories, Products, Variants, and storageKey Images (M1-10). */
 export function AdminCatalogPanel(): React.ReactElement {
-  const { user, handleApiError, showToast } = useApp();
+  const { user, handleApiError, showToast, navigate } = useApp();
   const isAdmin = user?.role === 'ADMIN';
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<EntityId | null>(null);
-  const [variants, setVariants] = useState<Variant[]>([]);
-  const [images, setImages] = useState<ProductImage[]>([]);
 
   const [loading, setLoading] = useState(true);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Category form state
@@ -48,12 +43,19 @@ export function AdminCatalogPanel(): React.ReactElement {
   const [prodName, setProdName] = useState('');
   const [prodSlug, setProdSlug] = useState('');
   const [prodDesc, setProdDesc] = useState('');
-  const [prodCatId, setProdCatId] = useState<EntityId>('1');
-  const [prodStatus, setProdStatus] = useState<CatalogStatus>('ACTIVE');
+  const [prodCatId, setProdCatId] = useState<EntityId>('');
+  const [prodStatus, setProdStatus] = useState<CatalogStatus>('INACTIVE');
   const [prodSaving, setProdSaving] = useState(false);
 
   // Selected product inline description edit (available to Admin & Staff catalog.content.edit)
   const [editDesc, setEditDesc] = useState('');
+  const [editMaterial, setEditMaterial] = useState('');
+  const [editCare, setEditCare] = useState('');
+  const [editSizeGuide, setEditSizeGuide] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editCategory, setEditCategory] = useState<EntityId>('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [imageEdit, setImageEdit] = useState<{ id: EntityId; altText: string; order: string }>();
 
   // Variant create state
   const [varSku, setVarSku] = useState('');
@@ -90,49 +92,42 @@ export function AdminCatalogPanel(): React.ReactElement {
       setCategories(catList);
       setProducts(prodPage.items);
       if (catList[0]) {
-        setProdCatId((prev) => prev || catList[0].id);
+        setProdCatId((prev) => catList.some((category) => category.id === prev) ? prev : (catList.find((category) => category.status === 'ACTIVE') ?? catList[0]).id);
       }
-      if (prodPage.items[0] && !selectedProductId) {
-        setSelectedProductId(prodPage.items[0].id);
-      }
+      setSelectedProductId((current) => current ?? prodPage.items[0]?.id ?? null);
     } catch (err) {
       setError(handleApiError(err, 'Không thể tải Admin Catalog.'));
     } finally {
       setLoading(false);
     }
-  }, [handleApiError, selectedProductId]);
-
-  /** Load variants and images for the currently selected product. */
-  const loadProductChildren = useCallback(
-    async (pid: EntityId) => {
-      setDetailLoading(true);
-      try {
-        const [vList, imgList] = await Promise.all([
-          isAdmin ? fashionApi.listAdminVariants(pid) : Promise.resolve([]),
-          fashionApi.listAdminImages(pid),
-        ]);
-        setVariants(vList);
-        setImages(imgList);
-        const prod = products.find((p) => p.id === pid);
-        if (prod) setEditDesc(prod.description);
-      } catch (err) {
-        showToast('error', handleApiError(err));
-      } finally {
-        setDetailLoading(false);
-      }
-    },
-    [handleApiError, isAdmin, products, showToast],
-  );
+  }, [handleApiError]);
 
   useEffect(() => {
     void loadCatalog();
   }, [loadCatalog]);
 
+  const selectedProduct = products.find((product) => product.id === selectedProductId);
+  const images = selectedProduct?.images ?? [];
+  const variants = selectedProduct?.variants ?? [];
   useEffect(() => {
-    if (selectedProductId) {
-      void loadProductChildren(selectedProductId);
+    setEditName(selectedProduct?.name ?? '');
+    setEditCategory(selectedProduct?.categoryId ?? '');
+    setEditDesc(selectedProduct?.description ?? '');
+    setEditMaterial(selectedProduct?.material ?? '');
+    setEditCare(selectedProduct?.careInstructions ?? '');
+    setEditSizeGuide(selectedProduct?.sizeGuide ?? '');
+    setImageEdit(undefined);
+  }, [selectedProduct?.id, selectedProduct?.name, selectedProduct?.categoryId, selectedProduct?.description, selectedProduct?.material, selectedProduct?.careInstructions, selectedProduct?.sizeGuide]);
+
+  /** Giải thích điều kiện hiển thị theo cùng quy tắc catalog công khai. */
+  const hiddenReason = (product: Product): string | undefined => {
+    if (product.status !== 'ACTIVE') return 'Chưa xuất bản';
+    if (!categories.some((category) => category.id === product.categoryId && category.status === 'ACTIVE')) {
+      return 'Danh mục đang ẩn';
     }
-  }, [loadProductChildren, selectedProductId]);
+    if (!product.variants.some((variant) => variant.status === 'ACTIVE')) return 'Chưa có biến thể đang bật';
+    return undefined;
+  };
 
   /** Create a new category (Admin only). */
   const handleCreateCategory = async () => {
@@ -169,7 +164,7 @@ export function AdminCatalogPanel(): React.ReactElement {
       setProdSlug('');
       setProdDesc('');
       setSelectedProductId(created.id);
-      showToast('success', `Đã tạo sản phẩm #${created.id}.`);
+      showToast('success', 'Đã lưu sản phẩm. Thêm biến thể và ảnh trước khi xuất bản.');
       await loadCatalog();
     } catch (err) {
       showToast('error', handleApiError(err));
@@ -181,6 +176,16 @@ export function AdminCatalogPanel(): React.ReactElement {
   /** Toggle product ACTIVE / INACTIVE status (Admin only). */
   const handleToggleProductStatus = async (prod: Product) => {
     try {
+      if (prod.status !== 'ACTIVE') {
+        if (!categories.some((category) => category.id === prod.categoryId && category.status === 'ACTIVE')) {
+          showToast('error', 'Hãy bật danh mục trước khi xuất bản.');
+          return;
+        }
+        if (!prod.variants.some((variant) => variant.status === 'ACTIVE')) {
+          showToast('error', 'Hãy tạo hoặc bật ít nhất một biến thể trước khi xuất bản.');
+          return;
+        }
+      }
       await fashionApi.updateAdminProduct(prod.id, {
         status: prod.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
       });
@@ -194,12 +199,21 @@ export function AdminCatalogPanel(): React.ReactElement {
   /** Save edited product description (Admin or Staff with catalog.content.edit). */
   const handleSaveDescription = async () => {
     if (!selectedProductId) return;
+    setEditSaving(true);
     try {
-      await fashionApi.updateAdminProduct(selectedProductId, { description: editDesc });
-      showToast('success', 'Đã cập nhật mô tả sản phẩm.');
+      await fashionApi.updateAdminProduct(selectedProductId, {
+        description: editDesc,
+        ...(isAdmin ? {
+          name: editName.trim(), categoryId: editCategory, material: editMaterial,
+          careInstructions: editCare, sizeGuide: editSizeGuide,
+        } : {}),
+      });
+      showToast('success', 'Đã cập nhật thông tin sản phẩm.');
       await loadCatalog();
     } catch (err) {
       showToast('error', handleApiError(err));
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -218,7 +232,6 @@ export function AdminCatalogPanel(): React.ReactElement {
       setVarSku('');
       showToast('success', 'Đã thêm biến thể (tồn ban đầu = 0).');
       await loadCatalog();
-      await loadProductChildren(selectedProductId);
     } catch (err) {
       showToast('error', handleApiError(err));
     } finally {
@@ -239,7 +252,6 @@ export function AdminCatalogPanel(): React.ReactElement {
       setImgAlt('');
       showToast('success', 'Đã liên kết ảnh vào sản phẩm.');
       await loadCatalog();
-      await loadProductChildren(selectedProductId);
     } catch (err) {
       showToast('error', handleApiError(err));
     } finally {
@@ -261,11 +273,11 @@ export function AdminCatalogPanel(): React.ReactElement {
         await fashionApi.uploadAdminImage(selectedProductId, {
           blob: file,
           fileName: file.name,
-          mimeType: file.type || 'image/jpeg',
-        });
-        showToast('success', 'Đã upload ảnh sản phẩm lên server.');
+          mimeType: file.type || (file.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg'),
+        }, imgAlt);
+        setImgAlt('');
+        showToast('success', 'Đã lưu ảnh vào sản phẩm.');
         await loadCatalog();
-        await loadProductChildren(selectedProductId);
       } catch (err) {
         showToast('error', handleApiError(err));
       } finally {
@@ -336,10 +348,10 @@ export function AdminCatalogPanel(): React.ReactElement {
         blob,
         fileName: `ghost-mannequin-${selectedProductId}-${Date.now()}.png`,
         mimeType: extractedResult.mimeType || 'image/png',
-      });
+      }, imgAlt);
+      setImgAlt('');
       showToast('success', 'Đã lưu ảnh Ghost Mannequin vào sản phẩm.');
       await loadCatalog();
-      await loadProductChildren(selectedProductId);
     } catch (err) {
       showToast('error', handleApiError(err));
     } finally {
@@ -363,7 +375,6 @@ export function AdminCatalogPanel(): React.ReactElement {
     );
   }
 
-  const selectedProduct = products.find((p) => p.id === selectedProductId);
   const availableKeys = fashionApi.isMockMode() ? mockServer.listAvailableStorageKeys() : [];
 
   return (
@@ -467,8 +478,8 @@ export function AdminCatalogPanel(): React.ReactElement {
                     </Text>
                   </Pressable>
                   <StatusBadge
-                    label={p.status}
-                    tone={p.status === 'ACTIVE' ? 'success' : 'warning'}
+                    label={hiddenReason(p) ?? 'Đang hiện trên web'}
+                    tone={hiddenReason(p) ? 'warning' : 'success'}
                   />
                   {isAdmin ? (
                     <>
@@ -543,12 +554,13 @@ export function AdminCatalogPanel(): React.ReactElement {
                   onPress={() => setProdStatus(st)}
                   style={[styles.miniChip, prodStatus === st && styles.miniChipActive]}
                 >
-                  <Text style={styles.miniChipText}>{st}</Text>
+                  <Text style={styles.miniChipText}>{st === 'ACTIVE' ? 'Bật' : 'Bản nháp'}</Text>
                 </Pressable>
               ))}
             </View>
             <EditorialButton
               label="Tạo sản phẩm"
+              disabled={!prodCatId}
               compact
               loading={prodSaving}
               onPress={() => void handleCreateProduct()}
@@ -564,24 +576,45 @@ export function AdminCatalogPanel(): React.ReactElement {
             Chi tiết biến thể & Ảnh: {selectedProduct.name}
           </Text>
 
-          <FieldInput
-            label="Chỉnh sửa mô tả (Admin & Staff catalog.content.edit)"
-            value={editDesc}
-            onChangeText={setEditDesc}
-            multiline
-          />
-          <EditorialButton
-            label="Lưu mô tả"
-            variant="secondary"
-            compact
-            onPress={() => void handleSaveDescription()}
-          />
+          <Text style={styles.mutedText}>
+            {hiddenReason(selectedProduct) ?? 'Đang hiện trong danh sách sản phẩm công khai'}
+            {selectedProduct.images.length === 0 ? ' · Chưa có ảnh' : ''}
+            {!selectedProduct.variants.some((variant) => variant.status === 'ACTIVE' && variant.stockQuantity > 0)
+              ? ' · Chưa có biến thể còn hàng' : ''}
+          </Text>
+          {!hiddenReason(selectedProduct) ? (
+            <EditorialButton label="Xem trên cửa hàng" variant="secondary" compact
+              onPress={() => navigate({ name: 'product', productId: selectedProduct.id })} />
+          ) : null}
+          {isAdmin ? (
+            <>
+              <FieldInput label="Tên hiển thị" value={editName} onChangeText={setEditName} />
+              <Text style={styles.mutedText}>Danh mục hiển thị</Text>
+              <View style={styles.rowWrap}>
+                {categories.map((category) => (
+                  <Pressable key={category.id} onPress={() => setEditCategory(category.id)}
+                    style={[styles.miniChip, editCategory === category.id && styles.miniChipActive]}>
+                    <Text style={styles.miniChipText}>{category.name}{category.status !== 'ACTIVE' ? ' (ẩn)' : ''}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          ) : null}
+          <FieldInput label="Mô tả sản phẩm" value={editDesc} onChangeText={setEditDesc} multiline />
+          {isAdmin ? (
+            <>
+              <FieldInput label="Chất liệu" value={editMaterial} onChangeText={setEditMaterial} maxLength={191} />
+              <FieldInput label="Hướng dẫn bảo quản" value={editCare} onChangeText={setEditCare} multiline maxLength={1000} />
+              <FieldInput label="Bảng số đo theo size" value={editSizeGuide} onChangeText={setEditSizeGuide}
+                placeholder="Mỗi dòng ghi một size và số đo thực tế bằng cm" multiline maxLength={2000} />
+            </>
+          ) : null}
+          <EditorialButton label="Lưu thông tin" variant="secondary" compact
+            loading={editSaving} onPress={() => void handleSaveDescription()} />
 
           <View style={styles.divider} />
           <Text style={styles.subTitle}>Biến thể SKU</Text>
-          {detailLoading ? (
-            <StateCard kind="loading" title="Đang tải biến thể..." />
-          ) : !isAdmin ? (
+          {!isAdmin ? (
             <Text style={styles.mutedText}>
               Quản lý giá và tạo/xóa SKU thuộc quyền Admin (Staff chỉ chỉnh mô tả và ảnh theo Q10).
             </Text>
@@ -611,7 +644,6 @@ export function AdminCatalogPanel(): React.ReactElement {
                           await fashionApi.updateAdminVariant(selectedProduct.id, v.id, {
                             status: v.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
                           });
-                          await loadProductChildren(selectedProduct.id);
                           await loadCatalog();
                         } catch (err) {
                           showToast('error', handleApiError(err));
@@ -626,7 +658,6 @@ export function AdminCatalogPanel(): React.ReactElement {
                         try {
                           await fashionApi.removeAdminVariant(selectedProduct.id, v.id);
                           showToast('success', `Đã xóa SKU ${v.sku}.`);
-                          await loadProductChildren(selectedProduct.id);
                           await loadCatalog();
                         } catch (err) {
                           showToast('error', handleApiError(err));
@@ -672,7 +703,7 @@ export function AdminCatalogPanel(): React.ReactElement {
           )}
 
           <View style={styles.divider} />
-          <Text style={styles.subTitle}>Ảnh sản phẩm (storageKey theo ADR-0004)</Text>
+          <Text style={styles.subTitle}>Ảnh sản phẩm</Text>
           <View style={styles.rowWrap}>
             {images.map((img) => (
               <View key={img.id} style={styles.imgCard}>
@@ -680,6 +711,8 @@ export function AdminCatalogPanel(): React.ReactElement {
                 <Text style={styles.mutedText} numberOfLines={1}>
                   {img.altText}
                 </Text>
+                <EditorialButton label="Sửa ảnh" variant="secondary" compact
+                  onPress={() => setImageEdit({ id: img.id, altText: img.altText, order: String(img.sortOrder) })} />
                 <EditorialButton
                   label="Gỡ ảnh"
                   variant="ghost"
@@ -687,7 +720,6 @@ export function AdminCatalogPanel(): React.ReactElement {
                   onPress={async () => {
                     try {
                       await fashionApi.removeAdminImage(selectedProduct.id, img.id);
-                      await loadProductChildren(selectedProduct.id);
                       await loadCatalog();
                     } catch (err) {
                       showToast('error', handleApiError(err));
@@ -698,45 +730,56 @@ export function AdminCatalogPanel(): React.ReactElement {
             ))}
           </View>
 
+          {imageEdit ? (
+            <View style={styles.inlineForm}>
+              <FieldInput label="Mô tả ảnh đã lưu" value={imageEdit.altText}
+                onChangeText={(altText) => setImageEdit({ ...imageEdit, altText })} />
+              <FieldInput label="Thứ tự ảnh" value={imageEdit.order} keyboardType="number-pad"
+                onChangeText={(order) => setImageEdit({ ...imageEdit, order })} />
+              <Text style={styles.mutedText}>Ảnh có số nhỏ nhất hiện trước. Nếu trùng số, ảnh tải trước hiện trước.</Text>
+              <EditorialButton label="Lưu mô tả và thứ tự ảnh" compact loading={imgSaving}
+                disabled={!/^\d{1,10}$/.test(imageEdit.order) || Number(imageEdit.order) > 2_147_483_647}
+                onPress={async () => {
+                  setImgSaving(true);
+                  try {
+                    await fashionApi.updateAdminImage(selectedProduct.id, imageEdit.id, {
+                      altText: imageEdit.altText.trim(), sortOrder: Number(imageEdit.order),
+                    });
+                    setImageEdit(undefined);
+                    await loadCatalog();
+                    showToast('success', 'Đã cập nhật ảnh.');
+                  } catch (err) {
+                    showToast('error', handleApiError(err));
+                  } finally {
+                    setImgSaving(false);
+                  }
+                }} />
+            </View>
+          ) : null}
           <View style={styles.inlineForm}>
-            {!fashionApi.isMockMode() && Platform.OS === 'web' ? (
-              <EditorialButton
-                label="Upload ảnh JPEG/PNG từ máy (Live API)"
-                variant="secondary"
-                compact
-                loading={imgSaving}
-                onPress={handleWebFileUpload}
-              />
-            ) : null}
-            {availableKeys.length > 0 ? (
+            <FieldInput label="Mô tả ảnh mới" value={imgAlt} onChangeText={setImgAlt}
+              placeholder="Chính diện | Đen" maxLength={255} />
+            <Text style={styles.mutedText}>
+              Đặt mô tả theo mẫu Mặt trước | Đen, Mặt sau | Đen, Góc trái | Đen. Thứ tự ảnh là thứ tự khách xem khi đổi góc.
+            </Text>
+            {fashionApi.isMockMode() ? (
               <>
-                <Text style={styles.mutedText}>Chọn storageKey mẫu có sẵn:</Text>
                 <View style={styles.rowWrap}>
                   {availableKeys.map((key) => (
-                    <Pressable
-                      key={key}
-                      onPress={() => setImgKey(key)}
-                      style={[styles.miniChip, imgKey === key && styles.miniChipActive]}
-                    >
+                    <Pressable key={key} onPress={() => setImgKey(key)}
+                      style={[styles.miniChip, imgKey === key && styles.miniChipActive]}>
                       <Text style={styles.miniChipText}>{key}</Text>
                     </Pressable>
                   ))}
                 </View>
+                <FieldInput label="storageKey mẫu" value={imgKey} onChangeText={setImgKey} />
+                <EditorialButton label="Liên kết ảnh mẫu" compact loading={imgSaving}
+                  onPress={() => void handleAddImage()} />
               </>
+            ) : Platform.OS === 'web' ? (
+              <EditorialButton label="Tải ảnh JPG/PNG" variant="secondary" compact loading={imgSaving}
+                onPress={handleWebFileUpload} />
             ) : null}
-            <FieldInput label="storageKey" value={imgKey} onChangeText={setImgKey} />
-            <FieldInput
-              label="Mô tả ảnh (altText)"
-              value={imgAlt}
-              onChangeText={setImgAlt}
-              placeholder="Góc chụp chính diện"
-            />
-            <EditorialButton
-              label="Liên kết ảnh storageKey"
-              compact
-              loading={imgSaving}
-              onPress={() => void handleAddImage()}
-            />
           </View>
 
           <View style={styles.divider} />

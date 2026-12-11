@@ -31,6 +31,7 @@ import {
   spacing,
   typography,
 } from '../../theme/tokens';
+import { findProductImageForColor } from '../../utils/product-images';
 import { ApiClientError, Category, EntityId, Product, ProductSort } from '../../types/api';
 import { formatVnd, getLowestActivePrice, getTotalActiveStock } from '../../utils/format';
 
@@ -54,9 +55,11 @@ const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 export function CatalogScreen({
   viewMode = 'home',
   externalSearch,
+  onOpenChat,
 }: {
   viewMode?: 'home' | 'products';
   externalSearch?: { q: string; nonce: number } | null;
+  onOpenChat: () => void;
 }): React.ReactElement {
   const { user, navigate, refreshCart, handleApiError, showToast } = useApp();
   const { width } = useWindowDimensions();
@@ -72,10 +75,20 @@ export function CatalogScreen({
   const pageSize = 8;
 
   const [searchInput, setSearchInput] = useState<string>('');
+  const [suggestions, setSuggestions] = useState<Array<{ id: EntityId; name: string }>>([]);
+  const [recommended, setRecommended] = useState<Product[]>([]);
+  const [bestSellers, setBestSellers] = useState<Product[]>([]);
   const [appliedQ, setAppliedQ] = useState<string>('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<EntityId | undefined>(undefined);
   const [selectedSize, setSelectedSize] = useState<string | undefined>(undefined);
   const [selectedColor, setSelectedColor] = useState<string | undefined>(undefined);
+  const [priceInput, setPriceInput] = useState({ min: '', max: '' });
+  const [priceRange, setPriceRange] = useState({ min: '', max: '' });
+  const [priceError, setPriceError] = useState(false);
+  const [inStock, setInStock] = useState(false);
+  const [materialInput, setMaterialInput] = useState('');
+  const [material, setMaterial] = useState('');
+  const [minRating, setMinRating] = useState<number>();
   const [sort, setSort] = useState<ProductSort>('NEWEST');
 
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(width >= 920);
@@ -88,6 +101,7 @@ export function CatalogScreen({
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const catalogRequest = useRef(0);
 
   // Horizontal carousel scroll refs & offsets
   const catScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -101,6 +115,36 @@ export function CatalogScreen({
       setAppliedQ(externalSearch.q);
     }
   }, [externalSearch]);
+
+  useEffect(() => {
+    const q = searchInput.trim().slice(0, 100);
+    if (fashionApi.isMockMode() || q.length < 2 || q === appliedQ) {
+      setSuggestions([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void fashionApi.suggestProducts(q)
+        .then((items) => { if (active) setSuggestions(items); })
+        .catch(() => { if (active) setSuggestions([]); });
+    }, 280);
+    return () => { active = false; clearTimeout(timer); };
+  }, [searchInput, appliedQ]);
+
+  useEffect(() => {
+    if (viewMode !== 'home' || fashionApi.isMockMode()) return;
+    let active = true;
+    setRecommended([]);
+    void fashionApi.listRecommendations(false).then((items) => {
+      if (active) setBestSellers(items);
+    }).catch(() => undefined);
+    if (user?.role === 'CUSTOMER') {
+      void fashionApi.listRecommendations(true).then((items) => {
+        if (active) setRecommended(items);
+      }).catch(() => undefined);
+    }
+    return () => { active = false; };
+  }, [viewMode, user?.id, user?.role]);
 
   const sidebarAnim = useRef(new Animated.Value(sidebarOpen ? 1 : 0)).current;
   const drawerSlideAnim = useRef(new Animated.Value(340)).current;
@@ -143,11 +187,9 @@ export function CatalogScreen({
   /** Fetch paginated ACTIVE products matching current filters and sort order. */
   const fetchProducts = useCallback(
     async (targetPage: number, append: boolean) => {
-      if (append) {
-        setLoadingMore(true);
-      } else {
-        setLoading(true);
-      }
+      const request = ++catalogRequest.current;
+      setLoadingMore(append);
+      if (!append) setLoading(true);
       setError(null);
       try {
         const res = await fashionApi.listProducts({
@@ -157,19 +199,29 @@ export function CatalogScreen({
           categoryId: selectedCategoryId,
           size: selectedSize,
           color: selectedColor,
+          minPrice: priceRange.min || undefined,
+          maxPrice: priceRange.max || undefined,
+          inStock,
+          material: material || undefined,
+          minRating,
           sort,
         });
+        if (request !== catalogRequest.current) return;
         setProducts((prev) => (append ? [...prev, ...res.items] : res.items));
         setTotal(res.total);
         setPage(res.page);
       } catch (err) {
-        setError(handleApiError(err, 'Không thể tải danh sách sản phẩm.'));
+        if (request === catalogRequest.current) {
+          setError(handleApiError(err, 'Không thể tải danh sách sản phẩm.'));
+        }
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (request === catalogRequest.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
-    [appliedQ, handleApiError, selectedCategoryId, selectedColor, selectedSize, sort],
+    [appliedQ, handleApiError, inStock, material, minRating, priceRange, selectedCategoryId, selectedColor, selectedSize, sort],
   );
 
   useEffect(() => {
@@ -187,6 +239,13 @@ export function CatalogScreen({
     setSelectedCategoryId(undefined);
     setSelectedSize(undefined);
     setSelectedColor(undefined);
+    setPriceInput({ min: '', max: '' });
+    setPriceRange({ min: '', max: '' });
+    setPriceError(false);
+    setInStock(false);
+    setMaterialInput('');
+    setMaterial('');
+    setMinRating(undefined);
     setSort('NEWEST');
   };
 
@@ -247,6 +306,10 @@ export function CatalogScreen({
     (selectedCategoryId ? 1 : 0) +
     (selectedSize ? 1 : 0) +
     (selectedColor ? 1 : 0) +
+    (priceRange.min || priceRange.max ? 1 : 0) +
+    (inStock ? 1 : 0) +
+    (material ? 1 : 0) +
+    (minRating ? 1 : 0) +
     (sort !== 'NEWEST' ? 1 : 0);
 
   const columns = isDesktop
@@ -362,6 +425,12 @@ export function CatalogScreen({
               </Pressable>
             ) : null}
           </View>
+          {suggestions.map((product) => (
+            <Pressable key={product.id} accessibilityRole="button" accessibilityLabel={`Gợi ý ${product.name}`}
+              style={styles.catTreeRow} onPress={() => navigate({ name: 'product', productId: product.id })}>
+              <Text style={styles.catTreeText}>{product.name}</Text>
+            </Pressable>
+          ))}
           <EditorialButton
             label="Tìm sản phẩm"
             compact
@@ -396,6 +465,57 @@ export function CatalogScreen({
           </View>
 
           <View style={styles.sidebarDivider} />
+          <Text style={styles.subLabel}>GIÁ (VNĐ)</Text>
+          <View style={styles.searchInputWrap}>
+            <TextInput
+              accessibilityLabel="Giá từ"
+              placeholder="Giá từ"
+              value={priceInput.min}
+              style={styles.searchInput}
+              keyboardType="number-pad"
+              maxLength={10}
+              onChangeText={(min) => setPriceInput((current) => ({ ...current, min: min.replace(/\D/g, '') }))}
+            />
+          </View>
+          <View style={styles.searchInputWrap}>
+            <TextInput
+              accessibilityLabel="Giá đến"
+              placeholder="Giá đến"
+              value={priceInput.max}
+              style={styles.searchInput}
+              keyboardType="number-pad"
+              maxLength={10}
+              onChangeText={(max) => setPriceInput((current) => ({ ...current, max: max.replace(/\D/g, '') }))}
+            />
+          </View>
+          {priceError ? <Text accessibilityRole="alert">Giá từ cần nhỏ hơn hoặc bằng giá đến.</Text> : null}
+          <EditorialButton
+            label="Lọc theo giá"
+            compact variant="secondary"
+            onPress={() => {
+              const invalid = Boolean(priceInput.min && priceInput.max && Number(priceInput.min) > Number(priceInput.max));
+              setPriceError(invalid);
+              if (!invalid) setPriceRange(priceInput);
+            }}
+          />
+          <FilterChip label="Chỉ hiện còn hàng" active={inStock} onPress={() => setInStock(!inStock)} />
+
+          <View style={styles.sidebarDivider} />
+          {!fashionApi.isMockMode() ? <>
+            <Text style={styles.subLabel}>CHẤT LIỆU</Text>
+            <View style={styles.searchInputWrap}>
+              <TextInput accessibilityLabel="Lọc chất liệu" value={materialInput} maxLength={60}
+                placeholder="Cotton, linen, denim…" style={styles.searchInput}
+                onChangeText={setMaterialInput} onSubmitEditing={() => setMaterial(materialInput.trim())} />
+            </View>
+            <EditorialButton label="Áp dụng chất liệu" compact variant="secondary" onPress={() => setMaterial(materialInput.trim())} />
+            <Text style={styles.subLabel}>ĐÁNH GIÁ TRUNG BÌNH</Text>
+            <View style={styles.chipRow}>
+              {[3, 4, 5].map((rating) => <FilterChip key={rating} label={`Từ ${rating} sao`} active={minRating === rating}
+                onPress={() => setMinRating(minRating === rating ? undefined : rating)} />)}
+            </View>
+            <View style={styles.sidebarDivider} />
+          </> : null}
           <Text style={styles.subLabel}>SẮP XẾP</Text>
           <View style={styles.chipRow}>
             {SORT_OPTIONS.map((opt) => (
@@ -517,8 +637,7 @@ export function CatalogScreen({
                   <Text
                     style={[styles.mintHeroSubtitle, isCompact && styles.mintHeroSubtitleMobile]}
                   >
-                    Miễn phí giao hàng toàn quốc đơn COD mô phỏng. Chất liệu linen, cotton 260gsm và
-                    len merino chọn lọc.
+                    Khám phá sản phẩm mới và xem thử trang phục trên ảnh của bạn.
                   </Text>
                   <View style={styles.heroActions}>
                     <EditorialButton
@@ -527,11 +646,13 @@ export function CatalogScreen({
                       onPress={() => navigate({ name: 'catalog', view: 'products' })}
                     />
                     <EditorialButton
-                      label="Đơn hàng của tôi"
+                      label="Mở phòng thử đồ AI"
                       variant="secondary"
                       compact={isCompact}
-                      onPress={() => navigate({ name: 'orders' })}
+                      onPress={() => navigate({ name: 'tryon' })}
                     />
+                    {isCompact && !fashionApi.isMockMode() ? <EditorialButton label="Trợ lý mua sắm"
+                      variant="ghost" compact onPress={onOpenChat} /> : null}
                   </View>
                 </View>
 
@@ -639,9 +760,31 @@ export function CatalogScreen({
         )}
 
         {/* Voucher Ticket Strip */}
-        <VoucherStrip />
+        {fashionApi.isMockMode() ? <VoucherStrip /> : null}
 
-        {/* "Bán chạy nhất hàng ngày" Interactive Horizontal Carousel across all active models */}
+        {viewMode === 'home' && activeFilterCount === 0 ? [
+          { title: 'Gợi ý cho bạn', items: recommended },
+          { title: 'Bán chạy', items: bestSellers },
+        ].filter(({ items }) => items.length > 0).map(({ title, items }) => (
+          <View key={title} style={{ gap: spacing.sm, paddingVertical: spacing.md }}>
+            <Text style={styles.sectionHeading}>{title}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View style={{ flexDirection: 'row', gap: spacing.md }}>
+                {items.map((product) => (
+                  <Pressable key={product.id} accessibilityRole="button" accessibilityLabel={product.name}
+                    style={{ width: 146, gap: spacing.xs }}
+                    onPress={() => navigate({ name: 'product', productId: product.id })}>
+                    <GarmentArtwork uri={product.images[0]?.url} altText={product.name} height={154} />
+                    <Text style={styles.catTreeText}>{product.name}</Text>
+                    <Text style={styles.catTreeText}>{formatVnd(getLowestActivePrice(product))}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </ScrollView>
+          </View>
+        )) : null}
+
+        {/* "Sản phẩm mới" Interactive Horizontal Carousel across all active models */}
         {viewMode === 'home' && allActiveProducts.length > 0 && activeFilterCount === 0 ? (
           <View
             style={[
@@ -652,8 +795,8 @@ export function CatalogScreen({
             {isCompact ? (
               <View style={styles.bestSellerHeaderCompact}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionHeading}>Bán chạy nhất hàng ngày</Text>
-                  <Text style={styles.bestSellerNavHint}>Ưu đãi từ 290.000₫ · Lướt xem mẫu</Text>
+                  <Text style={styles.sectionHeading}>Sản phẩm mới</Text>
+                  <Text style={styles.bestSellerNavHint}>Lướt xem các mẫu mới</Text>
                 </View>
                 <Pressable onPress={() => navigate({ name: 'catalog', view: 'products' })}>
                   <Text style={styles.sectionLink}>Xem tất cả ›</Text>
@@ -661,10 +804,10 @@ export function CatalogScreen({
               </View>
             ) : (
               <View style={styles.bestSellerPromo}>
-                <Text style={styles.promoHeadline}>Bán chạy nhất hàng ngày</Text>
+                <Text style={styles.promoHeadline}>Sản phẩm mới</Text>
                 <Text style={styles.promoSub}>
-                  Ưu đãi độc quyền - Giá tốt từ 290.000₫. Lướt xem {allActiveProducts.length} mẫu
-                  thiết kế nổi bật.
+                  Lướt xem {allActiveProducts.length} mẫu
+                  thiết kế mới.
                 </Text>
                 <Pressable
                   onPress={() => navigate({ name: 'catalog', view: 'products' })}
@@ -691,7 +834,7 @@ export function CatalogScreen({
                       onPress={() => scrollHorizontal(bestScrollRef, bestScrollX, -320)}
                       style={styles.arrowBtn}
                       accessibilityRole="button"
-                      accessibilityLabel="Mẫu bán chạy trước"
+                      accessibilityLabel="Mẫu trước"
                     >
                       <Text style={styles.arrowText}>‹</Text>
                     </Pressable>
@@ -699,7 +842,7 @@ export function CatalogScreen({
                       onPress={() => scrollHorizontal(bestScrollRef, bestScrollX, 320)}
                       style={styles.arrowBtn}
                       accessibilityRole="button"
-                      accessibilityLabel="Mẫu bán chạy tiếp theo"
+                      accessibilityLabel="Mẫu tiếp theo"
                     >
                       <Text style={styles.arrowText}>›</Text>
                     </Pressable>
@@ -721,13 +864,12 @@ export function CatalogScreen({
                     <ProductPortraitCard
                       key={`best-${prod.id}`}
                       product={prod}
+                      badgeColor={colors.amber}
+                      badgeTextColor={colors.amberInk}
                       compactCard={isCompact}
                       cardStyle={
                         isCompact ? styles.carouselItemCardMobile : styles.carouselItemCard
                       }
-                      badgeText="Bán chạy"
-                      badgeColor={colors.amber}
-                      badgeTextColor={colors.amberInk}
                       busy={quickAddBusyId === prod.id}
                       onOpenDetail={(color) =>
                         navigate({ name: 'product', productId: prod.id, initialColor: color })
@@ -1048,6 +1190,7 @@ function ProductPortraitCard({
     : undefined;
   const displayPrice = colorVariant ? colorVariant.price : getLowestActivePrice(product);
   const totalStock = getTotalActiveStock(product);
+  const cardImage = (selectedColor && findProductImageForColor(product.images, selectedColor)) || product.images[0];
 
   return (
     <View
@@ -1067,8 +1210,8 @@ function ProductPortraitCard({
         >
           <View style={styles.cardArtWrap}>
             <GarmentArtwork
-              uri={product.images[0]?.url}
-              altText={product.images[0]?.altText || product.name}
+              uri={cardImage?.url}
+              altText={cardImage?.altText || product.name}
               aspectRatio={3 / 4}
               hideCaption={compactCard}
               frameless={compactCard}
@@ -1079,13 +1222,13 @@ function ProductPortraitCard({
               <View style={[styles.cardBadge, { backgroundColor: badgeColor }]}>
                 <Text style={[styles.cardBadgeText, { color: badgeTextColor }]}>{badgeText}</Text>
               </View>
-            ) : !compactCard ? null : (
+            ) : fashionApi.isMockMode() && compactCard ? (
               <View style={styles.freeshipMiniTag}>
                 <Text style={styles.freeshipText}>FREESHIP</Text>
               </View>
-            )}
+            ) : null}
 
-            {!compactCard ? (
+            {fashionApi.isMockMode() && !compactCard ? (
               <View style={styles.freeshipPill}>
                 <Text style={styles.freeshipText}>FREESHIP</Text>
               </View>

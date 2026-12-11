@@ -1,15 +1,28 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  HttpException,
+  HttpStatus,
+  UnprocessableEntityException,
+  type OnModuleInit,
+  type OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { LocalImageStorage } from '../catalog/image-storage';
 import {
   IMAGE_MEDIA_TYPES,
+  validateImageContent,
   validateUpload,
   type ImageFormat,
   type UploadedProductImage,
@@ -26,7 +39,9 @@ export type TryOnJobStatus = 'queued' | 'processing' | 'completed' | 'failed';
 
 export interface TryOnConfigResponse {
   enabled: boolean;
-  provider: 'colab-gpu' | 'fastapi-local' | 'disabled';
+  provider: 'fashn-gpu' | 'disabled';
+  readiness:
+    'ready' | 'feature_disabled' | 'worker_unreachable' | 'model_not_ready';
   consentVersion: string;
   imageTtlMinutes: number;
   supportedRatios: readonly TryOnAspectRatio[];
@@ -65,13 +80,14 @@ interface StoredResultVariant {
 }
 
 interface StoredTryOnJob {
+  personImageKey: string;
+  abort: AbortController;
   id: string;
   userId: bigint;
   productId: string;
   variantId: string;
   garmentType: TryOnGarmentType;
   aspectRatio: TryOnAspectRatio;
-  prompt?: string;
   status: TryOnJobStatus;
   results: StoredResultVariant[];
   errorMessage?: string;
@@ -87,9 +103,30 @@ const DEFAULT_AI_TIMEOUT_MS = 240_000;
  * Luôn cô lập khỏi giỏ hàng/đơn hàng (AC-14), kiểm tra consent và ownership theo userId.
  */
 @Injectable()
-export class TryOnService {
+export class TryOnService implements OnModuleInit, OnModuleDestroy {
   private readonly tempPhotos = new Map<string, StoredTempPhoto>();
   private readonly jobs = new Map<string, StoredTryOnJob>();
+  private readonly recentAttempts = new Map<bigint, number[]>();
+  private jobQueue = Promise.resolve();
+  private cleanupTimer?: NodeJS.Timeout;
+
+  /** Lên lịch dọn ảnh hết hạn, kể cả ảnh còn sót sau khi tiến trình khởi động lại. */
+  onModuleInit(): void {
+    this.cleanupTimer = setInterval(
+      () =>
+        void this.pruneExpired()
+          .then(() => this.pruneOrphanFiles())
+          .catch(() => undefined),
+      60_000,
+    );
+    this.cleanupTimer.unref();
+  }
+
+  /** Hủy các lượt AI còn chạy khi API đóng. */
+  onModuleDestroy(): void {
+    clearInterval(this.cleanupTimer);
+    for (const job of this.jobs.values()) job.abort.abort();
+  }
 
   constructor(
     private readonly database: DatabaseService,
@@ -103,7 +140,11 @@ export class TryOnService {
 
   /** Thư mục lưu tạm ảnh người dùng, bối cảnh và kết quả Try-On. */
   private storageRoot(): string {
-    return resolve(process.env.TRYON_STORAGE_DIR ?? 'storage/local/tryon-temp');
+    return resolve(
+      __dirname,
+      '../../../../',
+      process.env.TRYON_STORAGE_DIR || 'storage/local/tryon',
+    );
   }
 
   /** Thời hạn sống (TTL) tính bằng phút trước khi tự xóa ảnh tạm. */
@@ -127,21 +168,38 @@ export class TryOnService {
     return Number.isFinite(raw) && raw >= 5000 ? raw : DEFAULT_AI_TIMEOUT_MS;
   }
 
-  /** Trả cấu hình khả dụng của tính năng AI Try-On cho ứng dụng khách. */
-  getConfig(): TryOnConfigResponse {
-    const enabled = this.isEnabled();
-    const hasColab = Boolean(process.env.COLAB_VTON_URL?.trim());
+  /** Kiểm tra worker đã nạp mô hình trước khi công bố tính năng. */
+  async getConfig(): Promise<TryOnConfigResponse> {
+    let readiness: TryOnConfigResponse['readiness'] = 'feature_disabled';
+    if (this.isEnabled()) {
+      readiness = 'worker_unreachable';
+      try {
+        const response = await fetch(`${this.aiBaseUrl()}/health`, {
+          signal: AbortSignal.timeout(2000),
+        });
+        const health = response.ok
+          ? ((await response.json()) as { tryon_ready?: boolean })
+          : undefined;
+        if (health)
+          readiness = health.tryon_ready === true ? 'ready' : 'model_not_ready';
+      } catch {
+        // Khi worker mất kết nối, luồng cửa hàng vẫn hoạt động.
+      }
+    }
+    const enabled = readiness === 'ready';
     return {
       enabled,
-      provider: !enabled
-        ? 'disabled'
-        : hasColab
-          ? 'colab-gpu'
-          : 'fastapi-local',
+      readiness,
+      provider: enabled ? 'fashn-gpu' : 'disabled',
       consentVersion: 'v1',
       imageTtlMinutes: this.ttlMinutes(),
       supportedRatios: ['3:4', '9:16'],
     };
+  }
+
+  private workerHeaders(): Record<string, string> {
+    const token = process.env.AI_SERVICE_TOKEN;
+    return token ? { 'X-AI-Token': token } : {};
   }
 
   private assertEnabled(): void {
@@ -153,23 +211,80 @@ export class TryOnService {
     }
   }
 
-  /** Dọn các ảnh tạm và kết quả job đã hết TTL trên đĩa và bộ nhớ. */
+  /** Xóa ảnh và job quá hạn trong bộ nhớ và dọn tệp cũ sau khi API khởi động lại. */
   private async pruneExpired(): Promise<void> {
     const now = Date.now();
-    for (const [key, item] of this.tempPhotos.entries()) {
-      if (item.expiresAtMs <= now) {
-        this.tempPhotos.delete(key);
-        await rm(item.filePath, { force: true }).catch(() => undefined);
-      }
+    for (const [key, item] of this.tempPhotos) {
+      if (item.expiresAtMs <= now) await this.removePhoto(key, item);
     }
-    for (const [id, job] of this.jobs.entries()) {
-      if (job.expiresAtMs <= now) {
-        this.jobs.delete(id);
-        for (const variant of job.results) {
-          await rm(variant.filePath, { force: true }).catch(() => undefined);
-        }
-      }
+    for (const [id, job] of this.jobs) {
+      if (job.expiresAtMs <= now) await this.removeJob(id, job);
     }
+    for (const [userId, attempts] of this.recentAttempts) {
+      if (attempts.every((at) => now - at >= 3_600_000))
+        this.recentAttempts.delete(userId);
+    }
+  }
+
+  /** Dọn ảnh của phiên trước mà không đụng đến file ngoài thư mục Try-On. */
+  private async pruneOrphanFiles(): Promise<void> {
+    const root = this.storageRoot();
+    const entries = await readdir(root, { withFileTypes: true }).catch(
+      () => [],
+    );
+    const cutoff = Date.now() - this.ttlMinutes() * 60_000;
+    for (const entry of entries) {
+      if (
+        !entry.isFile() ||
+        !/^(?:person-|bg-|result-[01]-)[a-f0-9-]{36}\.(?:jpg|png)$/.test(
+          entry.name,
+        )
+      )
+        continue;
+      const jobId = entry.name.startsWith('result-')
+        ? entry.name.slice(9, -4)
+        : undefined;
+      if (this.tempPhotos.has(entry.name) || (jobId && this.jobs.has(jobId)))
+        continue;
+      const path = resolve(root, entry.name);
+      const info = await stat(path).catch(() => undefined);
+      if (info && info.mtimeMs < cutoff) await rm(path, { force: true });
+    }
+  }
+
+  private async removeJob(id: string, job: StoredTryOnJob): Promise<void> {
+    job.abort.abort();
+    this.jobs.delete(id);
+    await Promise.all(
+      job.results.map((result) => rm(result.filePath, { force: true })),
+    );
+  }
+
+  private async removePhoto(
+    key: string,
+    person: StoredTempPhoto,
+  ): Promise<void> {
+    this.tempPhotos.delete(key);
+    await Promise.all([
+      rm(person.filePath, { force: true }),
+      ...Array.from(this.jobs.values())
+        .filter((job) => job.personImageKey === key)
+        .map((job) => this.removeJob(job.id, job)),
+    ]);
+  }
+
+  /** Cho phép chủ ảnh xóa ảnh và tất cả kết quả tạo từ ảnh đó. */
+  async deletePhoto(userId: bigint, key: string): Promise<void> {
+    const photo = this.tempPhotos.get(key);
+    if (!photo || photo.userId !== userId) throw new NotFoundException();
+    await this.removePhoto(key, photo);
+  }
+
+  /** Cho phép chủ job xóa riêng kết quả, giữ ảnh gốc để thử tiếp. */
+  async deleteJob(userId: bigint, id: string): Promise<void> {
+    const job = this.jobs.get(id);
+    if (!job || job.userId !== userId) throw new NotFoundException();
+    await this.removeJob(id, job);
   }
 
   /** Lưu ảnh tạm (ảnh mẫu người dùng hoặc bối cảnh tham chiếu) gắn chặt với userId và TTL. */
@@ -177,38 +292,53 @@ export class TryOnService {
     userId: bigint,
     file: UploadedProductImage,
     consent: unknown,
-    kind: 'person' | 'background',
   ): Promise<{ key: string; expiresAt: string }> {
     this.assertEnabled();
+    if (!(await this.getConfig()).enabled) {
+      throw new ServiceUnavailableException(
+        'Worker thử đồ chưa sẵn sàng nhận ảnh.',
+      );
+    }
     await this.pruneExpired();
 
-    if (kind === 'person') {
-      const accepted = consent === true || consent === 'true';
-      if (!accepted) {
-        throw new BadRequestException(
-          'Cần xác nhận đồng ý xử lý ảnh tạm thời (consent=true) trước khi tải lên.',
-        );
-      }
+    if (consent !== true && consent !== 'true') {
+      throw new BadRequestException(
+        'Cần đồng ý xử lý ảnh tạm thời trước khi tải lên.',
+      );
     }
 
     const format: ImageFormat = validateUpload(file);
-    const ext = format === 'png' ? 'png' : 'jpg';
-    const prefix = kind === 'background' ? 'bg' : 'person';
-    const key = `${prefix}-${randomUUID()}.${ext}`;
-
     const root = this.storageRoot();
-    await mkdir(root, { recursive: true });
-    const filePath = resolve(root, key);
-    await writeFile(filePath, file.buffer);
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    if (
+      Array.from(this.tempPhotos.values()).filter(
+        (photo) => photo.userId === userId,
+      ).length >= 5
+    ) {
+      throw new HttpException(
+        'Bạn đã lưu tối đa 5 ảnh tạm. Hãy xóa ảnh cũ để tiếp tục.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const ext = format === 'png' ? 'png' : 'jpg';
+    const key = `person-${randomUUID()}.${ext}`;
 
+    const filePath = resolve(root, key);
     const expiresAtMs = Date.now() + this.ttlMinutes() * 60_000;
-    this.tempPhotos.set(key, {
+    const photo: StoredTempPhoto = {
       key,
       userId,
       filePath,
       contentType: IMAGE_MEDIA_TYPES[format],
       expiresAtMs,
-    });
+    };
+    this.tempPhotos.set(key, photo);
+    try {
+      await writeFile(filePath, file.buffer, { mode: 0o600 });
+    } catch (error) {
+      await this.removePhoto(key, photo).catch(() => undefined);
+      throw error;
+    }
 
     return {
       key,
@@ -216,7 +346,7 @@ export class TryOnService {
     };
   }
 
-  /** Khởi tạo job bất đồng bộ tạo 2 biến thể ảnh thử đồ, trả HTTP 202. */
+  /** Khởi tạo job bất đồng bộ và đưa vào hàng đợi xử lý. */
   async createJob(
     userId: bigint,
     dto: CreateTryOnJobDto,
@@ -235,25 +365,41 @@ export class TryOnService {
       );
     }
 
-    let background: StoredTempPhoto | undefined;
-    if (dto.backgroundImageKey) {
-      const foundBg = this.tempPhotos.get(dto.backgroundImageKey);
-      if (
-        !foundBg ||
-        foundBg.userId !== userId ||
-        foundBg.expiresAtMs <= Date.now()
-      ) {
-        throw new NotFoundException(
-          'Ảnh bối cảnh tham chiếu không tồn tại hoặc đã hết hạn.',
-        );
-      }
-      background = foundBg;
+    if (dto.backgroundImageKey || dto.prompt?.trim()) {
+      throw new UnprocessableEntityException(
+        'Mô hình FASHN chỉ hỗ trợ ảnh người và ảnh sản phẩm.',
+      );
     }
 
-    const garmentMeta = await this.lookupGarment(
+    const garment = await this.lookupGarment(
       BigInt(dto.productId),
       BigInt(dto.variantId),
     );
+    const now = Date.now();
+    if (
+      this.tempPhotos.get(dto.personImageKey) !== person ||
+      person.expiresAtMs <= now
+    ) {
+      throw new NotFoundException('Ảnh mẫu đã bị xóa hoặc hết hạn.');
+    }
+    const pending = Array.from(this.jobs.values()).filter(
+      (job) => job.status === 'queued' || job.status === 'processing',
+    );
+    const attempts = (this.recentAttempts.get(userId) ?? []).filter(
+      (at) => now - at < 3_600_000,
+    );
+    if (attempts.length >= 8 || pending.some((job) => job.userId === userId)) {
+      throw new HttpException(
+        'Bạn đã đạt giới hạn lượt thử hoặc có lượt đang chạy.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (pending.length >= 4) {
+      throw new ServiceUnavailableException(
+        'Hàng đợi thử đồ đang đầy. Vui lòng thử lại.',
+      );
+    }
+    this.recentAttempts.set(userId, [...attempts, now]);
 
     const nowIso = new Date().toISOString();
     const jobId = randomUUID();
@@ -265,7 +411,8 @@ export class TryOnService {
       variantId: dto.variantId,
       garmentType: dto.garmentType,
       aspectRatio,
-      prompt: dto.prompt?.trim() || undefined,
+      personImageKey: person.key,
+      abort: new AbortController(),
       status: 'queued',
       results: [],
       expiresAtMs: Date.now() + this.ttlMinutes() * 60_000,
@@ -274,7 +421,11 @@ export class TryOnService {
     };
     this.jobs.set(jobId, job);
 
-    void this.processJob(job, person, background, garmentMeta);
+    this.jobQueue = this.jobQueue.then(() =>
+      job.abort.signal.aborted
+        ? undefined
+        : this.processJob(job, person, garment),
+    );
     return this.serializeJob(job);
   }
 
@@ -331,6 +482,8 @@ export class TryOnService {
     try {
       response = await fetch(`${this.aiBaseUrl()}/garment/extract`, {
         method: 'POST',
+        redirect: 'error',
+        headers: this.workerHeaders(),
         body: form,
         signal: AbortSignal.timeout(this.aiTimeoutMs()),
       });
@@ -386,55 +539,57 @@ export class TryOnService {
     };
   }
 
-  private async lookupGarment(
-    productId: bigint,
-    variantId: bigint,
-  ): Promise<{
-    name: string;
-    color: string;
-    imageBytes?: Buffer;
-    imageMime?: string;
-  }> {
-    if (!process.env.DATABASE_URL) {
-      return { name: `Sản phẩm #${productId}`, color: 'Nguyên bản' };
-    }
-    try {
-      const variant = await this.database.client.productVariant.findFirst({
-        where: {
-          id: variantId,
-          productId,
-          status: 'ACTIVE',
-          product: { status: 'ACTIVE', category: { status: 'ACTIVE' } },
-        },
-        select: {
-          color: true,
-          product: {
-            select: {
-              name: true,
-              images: {
-                take: 1,
-                orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-                select: { storageKey: true },
-              },
+  /** Lấy ảnh thật của sản phẩm đang bán. Từ chối nếu biến thể hoặc ảnh không tồn tại. */
+  private async lookupGarment(productId: bigint, variantId: bigint) {
+    const variant = await this.database.client.productVariant.findFirst({
+      where: {
+        id: variantId,
+        productId,
+        status: 'ACTIVE',
+        product: { status: 'ACTIVE', category: { status: 'ACTIVE' } },
+      },
+      select: {
+        color: true,
+        product: {
+          select: {
+            variants: { where: { status: 'ACTIVE' }, select: { color: true } },
+            images: {
+              orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+              select: { storageKey: true, altText: true },
             },
           },
         },
-      });
-      if (!variant) {
-        return { name: `Sản phẩm #${productId}`, color: 'Nguyên bản' };
-      }
-      const key = variant.product.images[0]?.storageKey;
-      const stored = key
-        ? await this.productStorage.read(key).catch(() => undefined)
-        : undefined;
-      return {
-        name: variant.product.name,
-        color: variant.color,
-        imageBytes: stored?.bytes,
-        imageMime: stored?.contentType,
-      };
-    } catch {
-      return { name: `Sản phẩm #${productId}`, color: 'Nguyên bản' };
+      },
+    });
+    if (!variant)
+      throw new NotFoundException('Biến thể sản phẩm không khả dụng.');
+    const normalize = (value: string) =>
+      value.normalize('NFC').trim().toLocaleLowerCase('vi');
+    const color = normalize(variant.color);
+    const colors = new Set(
+      variant.product.variants.map((entry) => normalize(entry.color)),
+    );
+    // Dữ liệu cũ chưa gắn ảnh với SKU. Nhãn cuối sau dấu | xác định đúng màu.
+    const image =
+      variant.product.images.find((entry) => {
+        const label = entry.altText?.split('|');
+        return (
+          label &&
+          label.length > 1 &&
+          normalize(label[label.length - 1]) === color
+        );
+      }) ?? (colors.size === 1 ? variant.product.images[0] : undefined);
+    if (!image)
+      throw new UnprocessableEntityException(
+        'Sản phẩm chưa có ảnh thử đồ cho màu này.',
+      );
+    try {
+      return await this.productStorage.read(image.storageKey);
+    } catch (error) {
+      if (!(error instanceof NotFoundException)) throw error;
+      throw new UnprocessableEntityException(
+        'Không tìm thấy tệp ảnh sản phẩm để thử đồ.',
+      );
     }
   }
 
@@ -452,20 +607,15 @@ export class TryOnService {
     return undefined;
   }
 
+  /** Gửi cặp ảnh tới worker, xác minh ảnh đầu ra rồi lưu riêng theo chủ sở hữu. */
   private async processJob(
     job: StoredTryOnJob,
     person: StoredTempPhoto,
-    background: StoredTempPhoto | undefined,
-    garment: {
-      name: string;
-      color: string;
-      imageBytes?: Buffer;
-      imageMime?: string;
-    },
+    garment: { bytes: Buffer; contentType: string },
   ): Promise<void> {
     job.status = 'processing';
     job.updatedAt = new Date().toISOString();
-
+    const files: StoredResultVariant[] = [];
     try {
       const personBytes = await readFile(person.filePath);
       const form = new FormData();
@@ -474,94 +624,106 @@ export class TryOnService {
         new Blob([new Uint8Array(personBytes)], { type: person.contentType }),
         basename(person.filePath),
       );
-      if (background) {
-        const bgBytes = await readFile(background.filePath);
-        form.append(
-          'background_image',
-          new Blob([new Uint8Array(bgBytes)], { type: background.contentType }),
-          basename(background.filePath),
-        );
-      }
-      if (garment.imageBytes) {
-        form.append(
-          'garment_image',
-          new Blob([new Uint8Array(garment.imageBytes)], {
-            type: garment.imageMime ?? 'image/jpeg',
-          }),
-          'garment.jpg',
-        );
-      }
+      form.append(
+        'garment_image',
+        new Blob([new Uint8Array(garment.bytes)], {
+          type: garment.contentType,
+        }),
+        garment.contentType === 'image/png' ? 'garment.png' : 'garment.jpg',
+      );
       form.append('garment_type', job.garmentType);
-      form.append('garment_name', garment.name);
-      form.append('garment_color', garment.color);
       form.append('aspect_ratio', job.aspectRatio);
-      form.append('prompt', job.prompt ?? '');
 
+      const signal = AbortSignal.any([
+        job.abort.signal,
+        AbortSignal.timeout(this.aiTimeoutMs()),
+      ]);
       const response = await fetch(`${this.aiBaseUrl()}/tryon/infer`, {
         method: 'POST',
+        redirect: 'error',
+        headers: this.workerHeaders(),
         body: form,
-        signal: AbortSignal.timeout(this.aiTimeoutMs()),
+        signal,
       });
       if (!response.ok) {
-        const detail = await this.readSafeWorkerDetail(response);
-        throw new Error(detail || `AI worker HTTP ${response.status}`);
+        if ([413, 422, 429].includes(response.status)) {
+          const detail = await this.readSafeWorkerDetail(response);
+          throw new Error(
+            detail
+              ? `Ảnh thử đồ: ${detail}`
+              : 'Dữ liệu ảnh hoặc năng lực xử lý không đáp ứng yêu cầu.',
+          );
+        }
+        throw new Error(`AI worker HTTP ${response.status}`);
       }
 
       const contentType = response.headers.get('content-type') || '';
-      const root = this.storageRoot();
-      await mkdir(root, { recursive: true });
-
-      const storedVariants: StoredResultVariant[] = [];
-      if (contentType.includes('application/json')) {
-        const data = (await response.json()) as {
-          images_base64?: string[];
-          mime_type?: string;
-        };
-        const mime = data.mime_type || 'image/png';
-        const list = (data.images_base64 ?? []).slice(0, 2);
-        for (let idx = 0; idx < list.length; idx += 1) {
-          const buf = Buffer.from(list[idx], 'base64');
-          if (buf.length === 0) continue;
-          const resultPath = resolve(root, `result-${idx}-${job.id}.png`);
-          await writeFile(resultPath, buf);
-          storedVariants.push({ filePath: resultPath, contentType: mime });
-        }
-      } else {
-        const raw = Buffer.from(await response.arrayBuffer());
-        if (raw.length > 0) {
-          const resultPath = resolve(root, `result-0-${job.id}.png`);
-          await writeFile(resultPath, raw);
-          storedVariants.push({
-            filePath: resultPath,
-            contentType: contentType || 'image/png',
-          });
-        }
-      }
-
-      if (storedVariants.length === 0) {
+      const data = contentType.includes('application/json')
+        ? ((await response.json()) as {
+            images_base64?: unknown;
+            mime_type?: unknown;
+          })
+        : {
+            images_base64: [
+              Buffer.from(await response.arrayBuffer()).toString('base64'),
+            ],
+            mime_type: contentType,
+          };
+      const format =
+        data.mime_type === 'image/jpeg'
+          ? 'jpg'
+          : data.mime_type === 'image/png'
+            ? 'png'
+            : undefined;
+      const images = data.images_base64;
+      if (
+        !format ||
+        !Array.isArray(images) ||
+        !images.length ||
+        images.length > 2
+      ) {
         throw new Error('Dịch vụ AI không trả về ảnh kết quả hợp lệ.');
       }
-
-      job.results = storedVariants;
+      for (const [index, encoded] of images.entries()) {
+        if (typeof encoded !== 'string' || encoded.length > 7_000_000) {
+          throw new Error('Dữ liệu ảnh AI không hợp lệ hoặc quá lớn.');
+        }
+        const bytes = Buffer.from(encoded, 'base64');
+        try {
+          validateImageContent(bytes, format);
+        } catch {
+          throw new Error('Dịch vụ AI trả về ảnh không đọc được.');
+        }
+        signal.throwIfAborted();
+        const filePath = resolve(
+          this.storageRoot(),
+          `result-${index}-${job.id}.${format}`,
+        );
+        files.push({ filePath, contentType: IMAGE_MEDIA_TYPES[format] });
+        await writeFile(filePath, bytes, { mode: 0o600 });
+      }
+      signal.throwIfAborted();
+      job.results = files;
       job.status = 'completed';
-      job.updatedAt = new Date().toISOString();
     } catch (error) {
+      await Promise.allSettled(
+        files.map((file) => rm(file.filePath, { force: true })),
+      );
+      if (job.abort.signal.aborted) return;
       job.status = 'failed';
-      const rawMessage = error instanceof Error ? error.message : '';
-      if (
-        error instanceof Error &&
-        (error.name === 'TimeoutError' ||
-          error.name === 'AbortError' ||
-          rawMessage.toLowerCase().includes('timeout'))
-      ) {
+      if (error instanceof Error && error.name === 'TimeoutError') {
         job.errorMessage =
-          'Colab GPU xử lý quá 240 giây (timeout). Hãy kiểm tra tab Colab vẫn đang chạy hoặc chạy thử lại lần 2 (nhanh hơn lần đầu).';
+          'AI mất quá nhiều thời gian. Bạn có thể thử lại với ảnh đã chọn.';
       } else {
         job.errorMessage =
-          rawMessage && rawMessage.length <= 220
-            ? rawMessage
-            : 'Dịch vụ AI Try-On tạm không phản hồi; luồng mua hàng vẫn hoạt động bình thường.';
+          error instanceof Error &&
+          (error.message.startsWith('Dịch vụ AI') ||
+            error.message.startsWith('Dữ liệu ảnh') ||
+            error.message.startsWith('Ảnh thử đồ:'))
+            ? error.message
+            : 'Dịch vụ AI hiện không thể thử đồ. Vui lòng thử lại sau.';
       }
+    } finally {
       job.updatedAt = new Date().toISOString();
     }
   }

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { fashionApi } from '../../api/client';
+import { SizeAdvice } from '../../components/SizeAdvice';
 import { FadeSlideIn } from '../../components/Motion';
 import {
   EditorialButton,
@@ -18,18 +19,22 @@ import {
   typography,
 } from '../../theme/tokens';
 import { ApiClientError, EntityId, Product, Review, TryOnConfig, Variant } from '../../types/api';
+import { productAngleImages } from '../../utils/product-images';
+import { tryOnStatusMessage } from '../../utils/tryon-readiness';
 import { formatDateTime, formatVnd } from '../../utils/format';
 
 /** Product detail screen with rounded gallery thumbnails, tactile pill selectors, and smooth reveals. */
 export function ProductDetailScreen({
   productId,
   initialColor,
+  initialVariantId,
 }: {
   productId: EntityId;
   initialColor?: string;
+  initialVariantId?: EntityId;
 }): React.ReactElement {
   const { user, navigate, goBack, refreshCart, handleApiError, showToast } = useApp();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [productLoading, setProductLoading] = useState<boolean>(true);
@@ -41,13 +46,40 @@ export function ProductDetailScreen({
   const [reviewsLoading, setReviewsLoading] = useState<boolean>(true);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
 
-  const [activeImageIdx, setActiveImageIdx] = useState<number>(0);
+  const [selectedImageId, setSelectedImageId] = useState<EntityId>();
+  const [showFullImage, setShowFullImage] = useState(false);
+  const [related, setRelated] = useState<Product[]>([]);
+  const [saved, setSaved] = useState<boolean>();
+  const [savingFavorite, setSavingFavorite] = useState(false);
+  const [favoriteError, setFavoriteError] = useState<string>();
+  const wishlistEnabled = user?.role === 'CUSTOMER' && !fashionApi.isMockMode();
   const [selectedSize, setSelectedSize] = useState<string>('');
   const [selectedColor, setSelectedColor] = useState<string>('');
   const [quantity, setQuantity] = useState<number>(1);
   const [addingToCart, setAddingToCart] = useState<boolean>(false);
   const [cartActionError, setCartActionError] = useState<string | null>(null);
   const [tryOnConfig, setTryOnConfig] = useState<TryOnConfig | null>(null);
+
+  const gallery = useMemo(
+    () => productAngleImages(product?.images ?? [], selectedColor),
+    [product?.images, selectedColor],
+  );
+  const activeAngle = Math.max(0, gallery.findIndex((image) => image.id === selectedImageId));
+  /** Chuyển sang góc liền kề, quay lại đầu khi hết ảnh. */
+  const shiftAngle = useCallback((step: number) => {
+    if (gallery.length < 2) return;
+    setSelectedImageId((current) => {
+      const index = Math.max(0, gallery.findIndex((image) => image.id === current));
+      return gallery[(index + step + gallery.length) % gallery.length].id;
+    });
+  }, [gallery]);
+  const swipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, { dx, dy }) =>
+      gallery.length > 1 && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.3,
+    onPanResponderRelease: (_, { dx }) => {
+      if (Math.abs(dx) > 35) shiftAngle(dx < 0 ? 1 : -1);
+    },
+  }), [gallery.length, shiftAngle]);
 
   /** Load ACTIVE product detail and pre-select an available variant. */
   const loadProduct = useCallback(async () => {
@@ -62,8 +94,10 @@ export function ProductDetailScreen({
           data.variants.find((v) => v.color === initialColor)
         : undefined;
       const firstAvailable =
+        data.variants.find((v) => v.id === initialVariantId && v.stockQuantity > 0) ??
         colorPreferred ?? data.variants.find((v) => v.stockQuantity > 0) ?? data.variants[0];
       if (firstAvailable) {
+        setSelectedImageId(undefined);
         setSelectedSize(firstAvailable.size);
         setSelectedColor(firstAvailable.color);
       }
@@ -76,7 +110,7 @@ export function ProductDetailScreen({
     } finally {
       setProductLoading(false);
     }
-  }, [handleApiError, initialColor, productId]);
+  }, [handleApiError, initialColor, initialVariantId, productId]);
 
   /** Load public VISIBLE reviews independently from product detail. */
   const loadReviews = useCallback(async () => {
@@ -101,6 +135,52 @@ export function ProductDetailScreen({
       .then((cfg) => setTryOnConfig(cfg))
       .catch(() => setTryOnConfig(null));
   }, [loadProduct, loadReviews]);
+
+  const categoryId = product?.categoryId;
+  useEffect(() => {
+    if (!categoryId) return;
+    let active = true;
+    void fashionApi.listProducts({ categoryId, pageSize: 5 })
+      .then(({ items }) => {
+        if (active) setRelated(items.filter((item) => item.id !== productId).slice(0, 4));
+      })
+      .catch(() => { if (active) setRelated([]); });
+    return () => { active = false; };
+  }, [categoryId, productId]);
+
+  /** Đọc trạng thái lưu tại tài khoản hiện tại khi mở trang. */
+  const loadFavorite = useCallback(async () => {
+    setFavoriteError(undefined);
+    try {
+      setSaved(await fashionApi.getWishlistItem(productId));
+    } catch (err) {
+      setFavoriteError(handleApiError(err, 'Không tải được trạng thái yêu thích.'));
+    }
+  }, [handleApiError, productId]);
+
+  useEffect(() => {
+    if (wishlistEnabled) void loadFavorite();
+    else setSaved(undefined);
+  }, [loadFavorite, wishlistEnabled, user?.id]);
+
+  /** Cập nhật nút yêu thích sau khi API đã xác nhận lưu. */
+  const toggleFavorite = async () => {
+    if (saved === undefined) {
+      await loadFavorite();
+      return;
+    }
+    setSavingFavorite(true);
+    setFavoriteError(undefined);
+    try {
+      await fashionApi.setWishlistItem(productId, !saved);
+      setSaved(!saved);
+      showToast('success', saved ? 'Đã bỏ yêu thích.' : 'Đã lưu vào danh sách yêu thích.');
+    } catch (err) {
+      setFavoriteError(handleApiError(err, 'Không thể cập nhật danh sách yêu thích.'));
+    } finally {
+      setSavingFavorite(false);
+    }
+  };
 
   const sizes = useMemo(
     () => (product ? Array.from(new Set(product.variants.map((v) => v.size))) : []),
@@ -189,7 +269,16 @@ export function ProductDetailScreen({
 
   const isWide = width >= 840;
   const isCompact = width < 640;
-  const activeImage = product.images[activeImageIdx] ?? product.images[0];
+  const activeImage = gallery[activeAngle];
+  const angleControls = gallery.length > 1 ? (
+    <View style={styles.angleControls}>
+      <EditorialButton label="Góc trước" variant="secondary" compact onPress={() => shiftAngle(-1)} />
+      <Text accessibilityLiveRegion="polite" style={{ color: colors.ink }}>
+        {activeAngle + 1}/{gallery.length} · {activeImage.altText.split('|')[0].trim()}
+      </Text>
+      <EditorialButton label="Góc tiếp theo" variant="secondary" compact onPress={() => shiftAngle(1)} />
+    </View>
+  ) : null;
   const outOfStock = !selectedVariant || selectedVariant.stockQuantity <= 0;
 
   return (
@@ -212,7 +301,7 @@ export function ProductDetailScreen({
         >
           {/* Left column: Image gallery */}
           <View style={[styles.galleryCol, isWide && { width: 440, maxWidth: '46%' }]}>
-            <View style={shadows.soft}>
+            <View style={shadows.soft} {...swipe.panHandlers}>
               <GarmentArtwork
                 uri={activeImage?.url}
                 altText={activeImage?.altText || product.name}
@@ -220,13 +309,19 @@ export function ProductDetailScreen({
                 height={isWide ? undefined : 290}
               />
             </View>
-            {product.images.length > 1 ? (
+            {angleControls}
+            {activeImage ? (
+              <EditorialButton label="Phóng to ảnh" variant="ghost" compact onPress={() => setShowFullImage(true)} />
+            ) : null}
+            {gallery.length > 1 ? (
               <View style={styles.thumbRow}>
-                {product.images.map((img, idx) => (
+                {gallery.map((img) => (
                   <Pressable
                     key={img.id}
-                    onPress={() => setActiveImageIdx(idx)}
-                    style={[styles.thumbBox, idx === activeImageIdx && styles.thumbBoxActive]}
+                    accessibilityRole="button"
+                    accessibilityLabel={img.altText}
+                    onPress={() => setSelectedImageId(img.id)}
+                    style={[styles.thumbBox, img.id === activeImage?.id && styles.thumbBoxActive]}
                   >
                     <GarmentArtwork uri={img.url} altText={img.altText} height={58} hideCaption />
                   </Pressable>
@@ -259,6 +354,13 @@ export function ProductDetailScreen({
             </View>
 
             <Text style={styles.description}>{product.description}</Text>
+            {product.material ? <Text style={styles.description}>Chất liệu · {product.material}</Text> : null}
+            {product.careInstructions ? (
+              <View style={styles.selectorBlock}>
+                <Text style={styles.selectorLabel}>Bảo quản</Text>
+                <Text style={styles.description}>{product.careInstructions}</Text>
+              </View>
+            ) : null}
 
             <View style={styles.selectorBlock}>
               <Text style={styles.selectorLabel}>Kích cỡ</Text>
@@ -276,7 +378,10 @@ export function ProductDetailScreen({
                         );
                         if (!directMatch) {
                           const fallback = product.variants.find((v) => v.size === sz);
-                          if (fallback) setSelectedColor(fallback.color);
+                          if (fallback) {
+                            setSelectedColor(fallback.color);
+                            setSelectedImageId(undefined);
+                          }
                         }
                         setQuantity(1);
                       }}
@@ -301,6 +406,24 @@ export function ProductDetailScreen({
               </View>
             </View>
 
+            {product.sizeGuide ? (
+              <View style={styles.selectorBlock}>
+                <Text style={styles.selectorLabel}>Bảng số đo theo size</Text>
+                <Text style={styles.description}>{product.sizeGuide}</Text>
+                {!fashionApi.isMockMode() ? <SizeAdvice productId={product.id} onSelectSize={(size) => {
+                  const variant = product.variants.find((item) => item.size === size && item.color === selectedColor && item.stockQuantity > 0)
+                    ?? product.variants.find((item) => item.size === size && item.stockQuantity > 0);
+                  if (variant) {
+                    setSelectedSize(variant.size);
+                    setSelectedColor(variant.color);
+                    setSelectedImageId(undefined);
+                    setQuantity(1);
+                  }
+                }} /> : null}
+
+              </View>
+            ) : null}
+
             <View style={styles.selectorBlock}>
               <Text style={styles.selectorLabel}>Màu sắc</Text>
               <View style={styles.optionRow}>
@@ -313,9 +436,12 @@ export function ProductDetailScreen({
                   return (
                     <Pressable
                       key={clr}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Màu ${clr}`}
                       disabled={!exists}
                       onPress={() => {
                         setSelectedColor(clr);
+                        setSelectedImageId(undefined);
                         setQuantity(1);
                       }}
                       style={[
@@ -389,6 +515,15 @@ export function ProductDetailScreen({
                 loading={addingToCart}
                 disabled={Boolean(user && outOfStock)}
               />
+              {wishlistEnabled ? (
+                <EditorialButton
+                  label={saved ? 'Bỏ yêu thích' : favoriteError && saved === undefined ? 'Tải lại trạng thái yêu thích' : 'Lưu yêu thích'}
+                  variant="secondary"
+                  loading={savingFavorite || (saved === undefined && !favoriteError)}
+                  onPress={() => void toggleFavorite()}
+                />
+              ) : null}
+              {favoriteError ? <Text style={styles.inlineErrorText} accessibilityRole="alert">{favoriteError}</Text> : null}
               {user?.role === 'CUSTOMER' ? (
                 <EditorialButton
                   label="Mở giỏ hàng"
@@ -400,31 +535,19 @@ export function ProductDetailScreen({
 
             {/* AC-14: AI Try-On Studio entry (enabled when TRYON_ENABLED=true, or Studio UI preview in Mock) */}
             <View style={styles.aiNotice}>
-              <Text style={styles.aiNoticeTitle}>
-                {tryOnConfig?.enabled
-                  ? 'Phòng Thử Đồ AI — SỞI Studio'
-                  : 'Thử đồ AI bằng ảnh (Đang tắt · TRYON_ENABLED=false)'}
-              </Text>
-              <Text style={styles.aiNoticeBody}>
-                {tryOnConfig?.enabled
-                  ? 'Thử trang phục này lên ảnh hoặc camera của bạn bằng Colab GPU (2 biến thể 3:4 / 9:16). Luồng mua COD luôn độc lập.'
-                  : 'Tính năng AI Try-On đang tắt trên server. Luồng chọn size và đặt hàng COD hoạt động hoàn toàn độc lập (AC-14).'}
-              </Text>
-              {tryOnConfig?.enabled || fashionApi.isMockMode() ? (
-                <EditorialButton
-                  label="✨ Thử đồ AI với ảnh của bạn"
-                  variant="secondary"
-                  compact
-                  onPress={() =>
-                    navigate({
-                      name: 'tryon',
-                      productId: product.id,
-                      initialColor: selectedColor || undefined,
-                    })
-                  }
-                  style={{ marginTop: spacing.xs, alignSelf: 'flex-start' }}
-                />
-              ) : null}
+              <Text style={styles.aiNoticeTitle}>Phòng Thử Đồ AI</Text>
+              <Text style={styles.aiNoticeBody}>{tryOnStatusMessage(tryOnConfig)}</Text>
+              <EditorialButton
+                label={tryOnConfig?.enabled ? 'Thử đồ AI với ảnh của bạn' : 'Xem trạng thái phòng thử'}
+                variant="secondary"
+                compact
+                onPress={() => navigate({
+                  name: 'tryon',
+                  productId: product.id,
+                  initialColor: selectedColor || undefined,
+                })}
+                style={{ marginTop: spacing.xs, alignSelf: 'flex-start' }}
+              />
             </View>
           </View>
         </View>
@@ -471,6 +594,34 @@ export function ProductDetailScreen({
           )}
         </View>
       </FadeSlideIn>
+      {related.length ? (
+        <View style={styles.reviewsPanel}>
+          <Text style={styles.sectionTitle}>Sản phẩm cùng danh mục</Text>
+          <View style={styles.optionRow}>
+            {related.map((item) => (
+              <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.name}
+                onPress={() => navigate({ name: 'product', productId: item.id })}
+                style={{ width: 138, gap: spacing.xs }}>
+                <GarmentArtwork uri={item.images[0]?.url} altText={item.name} height={156} />
+                <Text style={styles.selectorLabel} numberOfLines={2}>{item.name}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
+      <Modal visible={showFullImage && Boolean(activeImage)} transparent animationType="fade"
+        onRequestClose={() => setShowFullImage(false)}>
+        <View style={{ flex: 1, justifyContent: 'center', padding: spacing.md, backgroundColor: 'rgba(0,0,0,0.72)' }}>
+          <View style={{ width: '100%', maxWidth: 900, alignSelf: 'center', gap: spacing.sm }}>
+            <View {...swipe.panHandlers}>
+              <GarmentArtwork uri={activeImage?.url} altText={activeImage?.altText || product.name}
+                height={Math.min(height * 0.65, 800)} fit="contain" />
+            </View>
+            {angleControls}
+            <EditorialButton label="Đóng ảnh" variant="secondary" onPress={() => setShowFullImage(false)} />
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -489,6 +640,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingBottom: 72,
   },
+  angleControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs, backgroundColor: colors.surface, borderRadius: radius.sm, padding: spacing.xs },
   breadcrumbRow: { flexDirection: 'row', alignItems: 'center' },
   detailLayout: {
     backgroundColor: colors.surface,

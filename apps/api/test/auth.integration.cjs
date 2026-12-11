@@ -706,6 +706,56 @@ test('profile and addresses enforce active sessions, CSRF and address ownership'
       assert.deepEqual(await list.json(), [expected]);
     }
 
+    const originResponse = await send('/me/address-origin', 'GET');
+    assert.equal(originResponse.status, 200);
+    const store = await originResponse.json();
+    const deliveryPoint = {
+      latitude: store.latitude - 0.01,
+      longitude: store.longitude,
+    };
+    const addressParts = {
+      street: '12 Đường demo',
+      ward: 'Phường 1',
+      province: 'TP.HCM',
+    };
+    await expectError(
+      await send(ownId, 'PATCH', bearerA, {
+        deliveryPoint: { ...deliveryPoint, latitude: 91 },
+      }),
+      400,
+      'VALIDATION_ERROR',
+    );
+    await expectError(
+      await send(otherId, 'PATCH', bearerA, { deliveryPoint }),
+      404,
+      'NOT_FOUND',
+    );
+    const located = await send(ownId, 'PATCH', bearerA, {
+      deliveryPoint,
+      addressParts,
+    });
+    assert.equal(located.status, 200);
+    const locatedAddress = await located.json();
+    assert.deepEqual(locatedAddress, {
+      ...updated,
+      deliveryPoint,
+      addressParts,
+      addressText: '12 Đường demo, Phường 1, TP.HCM',
+      distanceKm: 1.1,
+    });
+    assert.deepEqual(await (await send(addresses, 'GET', bearerA)).json(), [
+      locatedAddress,
+    ]);
+    const cleared = await send(ownId, 'PATCH', bearerA, {
+      deliveryPoint: null,
+      addressParts: null,
+    });
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(await cleared.json(), {
+      ...updated,
+      addressText: locatedAddress.addressText,
+    });
+
     await db.session.update({
       where: { tokenHash: tokenHash(nativeToken) },
       data: { expiresAt: new Date(0) },

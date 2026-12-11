@@ -28,12 +28,20 @@ export class CartService {
 
   /** Tạo hoặc cộng dồn dòng SKU theo tồn hiện tại. */
   addCartItem(userId: bigint, variantId: bigint, quantity: number) {
-    return this.writeQuantity(userId, variantId, quantity, 'add');
+    return this.writeQuantities(userId, [{ variantId, quantity }], 'add');
   }
 
   /** Thay số lượng của dòng SKU đã có trong giỏ. */
   setCartItemQuantity(userId: bigint, variantId: bigint, quantity: number) {
-    return this.writeQuantity(userId, variantId, quantity, 'set');
+    return this.writeQuantities(userId, [{ variantId, quantity }], 'set');
+  }
+
+  /** Thêm lại các SKU của đơn cũ vào giỏ cùng một lần ghi. */
+  addCartItems(
+    userId: bigint,
+    items: ReadonlyArray<{ variantId: bigint; quantity: number }>,
+  ) {
+    return this.writeQuantities(userId, items, 'add');
   }
 
   /** Xóa theo giỏ của chủ phiên và giữ lại giỏ khi dòng cuối được xóa. */
@@ -53,63 +61,59 @@ export class CartService {
   }
 
   /** Kiểm tra catalog, ghi số lượng và dựng phản hồi trong cùng transaction. */
-  private writeQuantity(
+  private writeQuantities(
     userId: bigint,
-    variantId: bigint,
-    quantity: number,
+    items: ReadonlyArray<{ variantId: bigint; quantity: number }>,
     operation: 'add' | 'set',
   ) {
     return this.database.client.$transaction(
       async (tx) => {
         const cart = await this.lockOwnerCart(tx, userId);
-        const item =
-          cart &&
-          (await tx.cartItem.findUnique({
-            where: { cartId_variantId: { cartId: cart.id, variantId } },
+        if (!cart && operation === 'set') throw new NotFoundException();
+        const { id: cartId } =
+          cart ??
+          (await tx.cart.create({ data: { userId }, select: { id: true } }));
+
+        for (const { variantId, quantity } of items) {
+          const item = await tx.cartItem.findUnique({
+            where: { cartId_variantId: { cartId, variantId } },
             select: { id: true, quantity: true },
-          }));
-        if (operation === 'set' && !item) throw new NotFoundException();
+          });
+          if (operation === 'set' && !item) throw new NotFoundException();
 
-        // Khóa chia sẻ giữ tồn, giá và trạng thái bán ổn định đến lúc commit.
-        const [variant] = await tx.$queryRaw<{ stockQuantity: number }[]>`
-        SELECT v.stock_quantity AS stockQuantity
-        FROM product_variants v
-        JOIN products p ON p.id = v.product_id
-        JOIN categories c ON c.id = p.category_id
-        WHERE v.id = ${variantId}
-          AND v.status = 'ACTIVE' AND p.status = 'ACTIVE' AND c.status = 'ACTIVE'
-        FOR SHARE
-      `;
-        const previousQuantity =
-          operation === 'add' ? (item?.quantity ?? 0) : 0;
-        if (!variant || quantity > variant.stockQuantity - previousQuantity) {
-          throw new ApiHttpException(
-            409,
-            'OUT_OF_STOCK',
-            'Insufficient stock.',
-          );
+          // Khóa chia sẻ giữ tồn, giá và trạng thái bán ổn định đến lúc commit.
+          const [variant] = await tx.$queryRaw<{ stockQuantity: number }[]>`
+          SELECT v.stock_quantity AS stockQuantity FROM product_variants v
+          JOIN products p ON p.id = v.product_id
+          JOIN categories c ON c.id = p.category_id
+          WHERE v.id = ${variantId} AND v.status = 'ACTIVE' AND p.status = 'ACTIVE' AND c.status = 'ACTIVE'
+          FOR SHARE`;
+          const previousQuantity =
+            operation === 'add' ? (item?.quantity ?? 0) : 0;
+          if (!variant || quantity > variant.stockQuantity - previousQuantity)
+            throw new ApiHttpException(
+              409,
+              'OUT_OF_STOCK',
+              'Insufficient stock.',
+            );
+
+          const nextQuantity = previousQuantity + quantity;
+          if (item) {
+            await tx.cartItem.update({
+              where: { id: item.id },
+              data: { quantity: nextQuantity },
+            });
+          } else {
+            await tx.cartItem.create({
+              data: { cartId, variantId, quantity: nextQuantity },
+            });
+          }
         }
 
-        const nextQuantity = previousQuantity + quantity;
-        const { id: cartId } = cart
-          ? await tx.cart.update({
-              where: { id: cart.id },
-              data: { updatedAt: new Date() },
-              select: { id: true },
-            })
-          : await tx.cart.create({ data: { userId }, select: { id: true } });
-
-        if (item) {
-          await tx.cartItem.update({
-            where: { id: item.id },
-            data: { quantity: nextQuantity },
-          });
-        } else {
-          await tx.cartItem.create({
-            data: { cartId, variantId, quantity: nextQuantity },
-          });
-        }
-
+        await tx.cart.update({
+          where: { id: cartId },
+          data: { updatedAt: new Date() },
+        });
         return this.readCart(tx, userId);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },

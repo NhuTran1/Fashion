@@ -3,6 +3,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
@@ -11,6 +12,7 @@ import {
   Post,
   Req,
   StreamableFile,
+  UnprocessableEntityException,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -61,33 +63,20 @@ export class TryOnController {
     const { token, channel } = requireSessionCredentials(request, 'write');
     const session = await this.auth.requireActiveSession(token, channel);
     if (!file || !Buffer.isBuffer(file.buffer)) throw new BadRequestException();
-    return this.tryOn.storeTempPhoto(session.userId, file, consent, 'person');
+    return this.tryOn.storeTempPhoto(session.userId, file, consent);
   }
 
-  /** Tải ảnh bối cảnh tham chiếu tùy chọn (studio, phòng, gương...) theo chủ sở hữu. */
+  /** Báo rõ rằng phiên bản mô hình hiện tại không hỗ trợ ảnh nền tham chiếu. */
   @Post('backgrounds')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      preservePath: true,
-      limits: {
-        fileSize: MAX_PRODUCT_IMAGE_BYTES + 1,
-        files: 1,
-        fields: 1,
-        parts: 2,
-      },
-    }),
-  )
-  async uploadBackgroundPhoto(
-    @Req() request: IncomingMessage,
-    @UploadedFile() file: UploadedProductImage | undefined,
-  ) {
+  async rejectBackgroundPhoto(@Req() request: IncomingMessage) {
     const { token, channel } = requireSessionCredentials(request, 'write');
-    const session = await this.auth.requireActiveSession(token, channel);
-    if (!file || !Buffer.isBuffer(file.buffer)) throw new BadRequestException();
-    return this.tryOn.storeTempPhoto(session.userId, file, true, 'background');
+    await this.auth.requireActiveSession(token, channel);
+    throw new UnprocessableEntityException(
+      'FASHN không hỗ trợ ảnh nền tham chiếu.',
+    );
   }
 
-  /** Khởi tạo job thử đồ bất đồng bộ sinh 2 biến thể ảnh (HTTP 202). */
+  /** Khởi tạo job thử đồ bất đồng bộ (HTTP 202). */
   @Post('jobs')
   @HttpCode(202)
   async createJob(
@@ -107,6 +96,30 @@ export class TryOnController {
     const { token, channel } = requireSessionCredentials(request, 'read');
     const session = await this.auth.requireActiveSession(token, channel);
     return this.tryOn.getJob(session.userId, jobId);
+  }
+
+  /** Xóa ảnh người dùng và các kết quả tạo từ ảnh đó. */
+  @Delete('persons/:key')
+  @HttpCode(204)
+  async deletePhoto(
+    @Req() request: IncomingMessage,
+    @Param('key') key: string,
+  ) {
+    const { token, channel } = requireSessionCredentials(request, 'write');
+    const session = await this.auth.requireActiveSession(token, channel);
+    await this.tryOn.deletePhoto(session.userId, key);
+  }
+
+  /** Xóa riêng một lượt thử đồ thuộc chủ tài khoản. */
+  @Delete('jobs/:jobId')
+  @HttpCode(204)
+  async deleteJob(
+    @Req() request: IncomingMessage,
+    @Param('jobId') jobId: string,
+  ) {
+    const { token, channel } = requireSessionCredentials(request, 'write');
+    const session = await this.auth.requireActiveSession(token, channel);
+    await this.tryOn.deleteJob(session.userId, jobId);
   }
 
   /** Trả ảnh biến thể đầu tiên (alias tương thích). */

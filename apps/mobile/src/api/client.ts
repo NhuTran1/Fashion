@@ -29,6 +29,9 @@ import {
   InventoryMovementHistory,
   ModerationInput,
   Order,
+  OrderReturn,
+  ReturnKind,
+  ReturnStatus,
   OrderStatus,
   OrderTransitionInput,
   Paginated,
@@ -57,11 +60,12 @@ import { sessionStore } from './sessionStore';
 
 /**
  * Runtime API configuration.
- * Defaults to mock mode until EXPO_PUBLIC_USE_MOCK=false (or EXPO_PUBLIC_USE_MOCK_API=false) and EXPO_PUBLIC_API_BASE_URL are set.
+ * Uses the live API by default. Mock fixtures require an explicit opt-in.
  */
 const USE_MOCK =
   process.env.EXPO_PUBLIC_USE_MOCK !== 'false' &&
-  process.env.EXPO_PUBLIC_USE_MOCK_API !== 'false';
+  process.env.EXPO_PUBLIC_USE_MOCK_API !== 'false' &&
+  (process.env.EXPO_PUBLIC_USE_MOCK === 'true' || process.env.EXPO_PUBLIC_USE_MOCK_API === 'true');
 /**
  * Normalize localhost <-> 127.0.0.1 on Web so SameSite=Lax dev cookies remain same-site
  * regardless of whether the developer configured 127.0.0.1 or localhost for the API base URL.
@@ -327,6 +331,11 @@ export const fashionApi = {
     return (await httpRequest<User>('/me')).data;
   },
 
+  /** Lấy mốc điểm gửi hiển thị trên bản đồ giao hàng. */
+  async getStoreLocation(): Promise<import('../types/api').StoreLocation> {
+    return (await httpRequest<import('../types/api').StoreLocation>('/me/address-origin')).data;
+  },
+
   /** List Customer addresses (operationId: listAddresses). */
   async listAddresses(): Promise<Address[]> {
     if (USE_MOCK) {
@@ -351,6 +360,11 @@ export const fashionApi = {
         includeCsrf: true,
       })
     ).data;
+  },
+
+  /** Xóa địa chỉ giao hàng khỏi sổ địa chỉ của phiên hiện tại. */
+  async removeAddress(addressId: EntityId): Promise<void> {
+    await httpRequest(`/me/addresses/${addressId}`, { method: 'DELETE', includeCsrf: true });
   },
 
   /** Update an existing Customer shipping address (operationId: updateAddress). */
@@ -392,9 +406,59 @@ export const fashionApi = {
     if (params.categoryId) qs.set('categoryId', params.categoryId);
     if (params.size) qs.set('size', params.size);
     if (params.color) qs.set('color', params.color);
+    if (params.minPrice) qs.set('minPrice', params.minPrice);
+    if (params.maxPrice) qs.set('maxPrice', params.maxPrice);
+    if (params.inStock) qs.set('inStock', 'true');
+    if (params.material) qs.set('material', params.material);
+    if (params.minRating) qs.set('minRating', String(params.minRating));
     if (params.sort) qs.set('sort', params.sort);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return (await httpRequest<Paginated<Product>>(`/products${suffix}`)).data;
+  },
+
+  /** Đọc doanh số demo đã giao trong 30 ngày cho phiên Admin. */
+  async getSalesReport(): Promise<import('../types/api').SalesReport> {
+    return (await httpRequest<import('../types/api').SalesReport>('/admin/reports/sales')).data;
+  },
+
+  /** Tìm các sản phẩm gần đúng để hiện gợi ý khi nhập. */
+  async suggestProducts(q: string): Promise<Array<{ id: EntityId; name: string }>> {
+    return (await httpRequest<Array<{ id: EntityId; name: string }>>(`/shopping/suggestions?q=${encodeURIComponent(q)}`)).data;
+  },
+
+  /** Lấy gợi ý dựa trên catalog và lịch sử của tài khoản hiện tại. */
+  async listRecommendations(personalized: boolean): Promise<Product[]> {
+    return (await httpRequest<Product[]>(`/shopping/${personalized ? 'for-you' : 'best-sellers'}`)).data;
+  },
+
+  /** Tư vấn thông qua NestJS để khóa Groq nằm trên máy chủ. */
+  async askShoppingAssistant(message: string): Promise<import('../types/api').ShopAssistantReply> {
+    return (await httpRequest<import('../types/api').ShopAssistantReply>('/shopping/chat', {
+      method: 'POST', body: { message }, includeCsrf: true,
+    })).data;
+  },
+
+  /** So khớp số đo hướng dẫn với size còn hàng. */
+  async checkSize(input: { productId: EntityId; waist?: number; chest?: number; hip?: number }) {
+    return (await httpRequest<{ sizes: string[]; checked: string[] }>('/shopping/size', { method: 'POST', body: input })).data;
+  },
+
+  /** Lấy một trang danh sách yêu thích của Customer. */
+  async listWishlist(page = 1): Promise<Paginated<Product>> {
+    return (await httpRequest<Paginated<Product>>(`/wishlist?page=${page}`)).data;
+  },
+
+  /** Đọc trạng thái đã lưu của sản phẩm trong tài khoản hiện tại. */
+  async getWishlistItem(productId: EntityId): Promise<boolean> {
+    return (await httpRequest<{ saved: boolean }>(`/wishlist/${productId}`)).data.saved;
+  },
+
+  /** Đặt trạng thái yêu thích trên server cho tài khoản hiện tại. */
+  async setWishlistItem(productId: EntityId, saved: boolean): Promise<void> {
+    await httpRequest(`/wishlist/${productId}`, {
+      method: saved ? 'PUT' : 'DELETE',
+      includeCsrf: true,
+    });
   },
 
   /** Get public product detail (operationId: getProduct). */
@@ -494,6 +558,31 @@ export const fashionApi = {
       includeCsrf: true,
     });
     return { order: res.data, replayed: res.status === 200 };
+  },
+
+  /** Đọc yêu cầu đổi trả của đơn Customer. */
+  async listOrderReturns(orderId: EntityId): Promise<OrderReturn[]> {
+    return (await httpRequest<OrderReturn[]>(`/orders/${orderId}/returns`)).data;
+  },
+
+  /** Gửi yêu cầu đổi trả dòng hàng của đơn đã giao. */
+  async requestOrderReturn(orderId: EntityId, input: { itemId: EntityId; kind: ReturnKind; reason: string }): Promise<OrderReturn> {
+    return (await httpRequest<OrderReturn>(`/orders/${orderId}/returns`, { method: 'POST', body: input, includeCsrf: true })).data;
+  },
+
+  /** Phân trang yêu cầu đổi trả trong Admin. */
+  async listAdminReturns(page: number): Promise<Paginated<OrderReturn>> {
+    return (await httpRequest<Paginated<OrderReturn>>(`/admin/returns?page=${page}`)).data;
+  },
+
+  /** Chuyển trạng thái đổi trả theo bước nghiệp vụ Admin. */
+  async updateAdminReturn(id: EntityId, status: Exclude<ReturnStatus, 'REQUESTED'>, note?: string): Promise<OrderReturn> {
+    return (await httpRequest<OrderReturn>(`/admin/returns/${id}`, { method: 'PATCH', body: { status, note }, includeCsrf: true })).data;
+  },
+
+  /** Thêm lại các biến thể của đơn đã lưu vào giỏ. */
+  async reorder(orderId: EntityId): Promise<void> {
+    await httpRequest(`/orders/${orderId}/reorder`, { method: 'POST', includeCsrf: true });
   },
 
   /** List Customer's own orders (operationId: listMyOrders). */
@@ -761,7 +850,7 @@ export const fashionApi = {
   },
 
   /** Admin/Staff upload real JPEG/PNG file for product (OpenAPI v1.1.0 uploadAdminImage). */
-  async uploadAdminImage(productId: EntityId, file: UploadFileInput): Promise<ProductImage> {
+  async uploadAdminImage(productId: EntityId, file: UploadFileInput, altText?: string): Promise<ProductImage> {
     if (USE_MOCK) {
       throw new ApiClientError(400, {
         code: 'VALIDATION_ERROR',
@@ -770,6 +859,7 @@ export const fashionApi = {
       });
     }
     const formData = new FormData();
+    if (altText?.trim()) formData.append('altText', altText.trim());
     if (file.blob) {
       formData.append('file', file.blob, file.fileName);
     } else if (file.uri) {
@@ -1037,6 +1127,7 @@ export const fashionApi = {
       return {
         enabled: false,
         provider: 'disabled',
+        readiness: 'feature_disabled',
         consentVersion: 'v1',
         imageTtlMinutes: 30,
         supportedRatios: ['3:4', '9:16'],
@@ -1050,7 +1141,7 @@ export const fashionApi = {
     if (USE_MOCK) {
       throw new ApiClientError(503, {
         code: 'TRYON_DISABLED',
-        message: 'Chế độ Mock chưa nối Colab GPU. Hãy chạy Live API + COLAB_VTON_URL để sinh ảnh AI thật.',
+        message: 'Phòng thử đồ cần kết nối API cửa hàng.',
         requestId: createRequestId(),
       });
     }
@@ -1068,37 +1159,13 @@ export const fashionApi = {
     return (await httpMultipartRequest<TryOnTempUpload>('/tryon/persons', formData, true)).data;
   },
 
-  /** Upload optional reference background photo (`POST /tryon/backgrounds`). */
-  async uploadTryOnBackground(file: UploadFileInput): Promise<TryOnTempUpload> {
-    if (USE_MOCK) {
-      throw new ApiClientError(503, {
-        code: 'TRYON_DISABLED',
-        message: 'Chế độ Mock chưa nối Colab GPU.',
-        requestId: createRequestId(),
-      });
-    }
-    const formData = new FormData();
-    if (file.blob) {
-      formData.append('file', file.blob, file.fileName);
-    } else if (file.uri) {
-      formData.append('file', {
-        uri: file.uri,
-        name: file.fileName,
-        type: file.mimeType,
-      } as unknown as Blob);
-    }
-    return (await httpMultipartRequest<TryOnTempUpload>('/tryon/backgrounds', formData, true)).data;
-  },
-
-  /** Submit async Virtual Try-On job returning 2 studio-grade variants (`POST /tryon/jobs`). */
+  /** Submit an asynchronous Virtual Try-On job (`POST /tryon/jobs`). */
   async createTryOnJob(input: {
     personImageKey: string;
-    backgroundImageKey?: string;
     productId: EntityId;
     variantId: EntityId;
     garmentType: TryOnGarmentType;
     aspectRatio: TryOnAspectRatio;
-    prompt?: string;
   }): Promise<TryOnJob> {
     return (
       await httpRequest<TryOnJob>('/tryon/jobs', {
@@ -1112,6 +1179,22 @@ export const fashionApi = {
   /** Poll Virtual Try-On job progress (`GET /tryon/jobs/:jobId`). */
   async getTryOnJob(jobId: string): Promise<TryOnJob> {
     return (await httpRequest<TryOnJob>(`/tryon/jobs/${jobId}`)).data;
+  },
+
+  /** Xóa ảnh gốc cùng các kết quả thử đồ của ảnh đó. */
+  async deleteTryOnPerson(key: string): Promise<void> {
+    await httpRequest(`/tryon/persons/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+      includeCsrf: true,
+    });
+  },
+
+  /** Xóa một kết quả thử đồ và giữ ảnh gốc cho phiên hiện tại. */
+  async deleteTryOnJob(id: string): Promise<void> {
+    await httpRequest(`/tryon/jobs/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      includeCsrf: true,
+    });
   },
 
   /** Fetch authenticated owner-only Try-On PNG variant cleanly for Web/Native Image. */

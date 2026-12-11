@@ -6,6 +6,7 @@ import {
   IsString,
   Matches,
   Max,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
@@ -38,6 +39,7 @@ export class ProductListQuery extends CatalogPageQuery {
   @IsOptional()
   @IsString()
   @MinLength(1)
+  @MaxLength(191)
   q?: string;
 
   @IsOptional()
@@ -53,6 +55,31 @@ export class ProductListQuery extends CatalogPageQuery {
   @IsString()
   @MinLength(1)
   color?: string;
+
+  @IsOptional()
+  @Matches(/^\d{1,10}(?:\.\d{1,2})?$/)
+  minPrice?: string;
+
+  @IsOptional()
+  @Matches(/^\d{1,10}(?:\.\d{1,2})?$/)
+  maxPrice?: string;
+
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  inStock?: 'true' | 'false';
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(60)
+  material?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => decimalInteger(value))
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  minRating?: number;
 
   @IsIn(PRODUCT_SORTS)
   sort: ProductSort = 'NEWEST';

@@ -8,5 +8,6 @@ import { CartService } from './cart.service';
   imports: [AuthModule, DatabaseModule],
   controllers: [CartController],
   providers: [CartService],
+  exports: [CartService],
 })
 export class CartModule {}

@@ -17,9 +17,10 @@ import {
 /** Typed application routes supporting both Customer Storefront and Web-first Admin Ops. */
 export type AppRoute =
   | { name: 'catalog'; view?: 'home' | 'products' }
-  | { name: 'product'; productId: EntityId; initialColor?: string }
+  | { name: 'product'; productId: EntityId; initialColor?: string; initialVariantId?: EntityId }
   | { name: 'tryon'; productId?: EntityId; variantId?: EntityId; initialColor?: string }
   | { name: 'cart' }
+  | { name: 'wishlist' }
   | { name: 'checkout' }
   | { name: 'order-success'; order: Order; replayed: boolean }
   | { name: 'orders' }
@@ -29,7 +30,7 @@ export type AppRoute =
   | { name: 'profile' }
   | {
       name: 'admin';
-      tab?: 'catalog' | 'inventory' | 'orders' | 'reviews' | 'users';
+      tab?: 'catalog' | 'inventory' | 'orders' | 'reviews' | 'users' | 'report' | 'returns';
     };
 
 interface ToastBanner {

@@ -21,6 +21,7 @@ model User {
   addresses          Address[]
   sessions           Session[]
   cart               Cart?
+  wishlist           WishlistItem[]
   orders             Order[]
   reviews            Review[]
   adminAudits        AdminAuditLog[]
@@ -50,6 +51,8 @@ model Address {
   phone       String  @db.VarChar(32)
   addressText String  @map("address_text") @db.Text
   isDefault   Boolean @default(false) @map("is_default")
+  deliveryPoint Json? @map("delivery_point")
+  addressParts Json? @map("address_parts")
   user        User    @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([userId])
@@ -72,12 +75,16 @@ model Product {
   name        String           @db.VarChar(191)
   slug        String           @unique @db.VarChar(191)
   description String           @db.Text
+  material String? @db.VarChar(191)
+  careInstructions String? @map("care_instructions") @db.VarChar(1000)
+  sizeGuide String? @map("size_guide") @db.VarChar(2000)
   status      String           @db.VarChar(24)
   createdAt   DateTime         @default(now()) @map("created_at") @db.DateTime(3)
   category    Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   variants    ProductVariant[]
   images      ProductImage[]
   reviews     Review[]
+  wishlists   WishlistItem[]
 
   @@index([categoryId])
   @@map("products")
@@ -111,6 +118,19 @@ model ProductImage {
 
   @@index([productId])
   @@map("product_images")
+}
+
+model WishlistItem {
+  userId    BigInt   @map("user_id") @db.UnsignedBigInt
+  productId BigInt   @map("product_id") @db.UnsignedBigInt
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+  @@index([userId, createdAt, productId])
+  @@index([productId])
+  @@map("wishlist_items")
 }
 
 model Cart {
@@ -171,10 +191,26 @@ model OrderItem {
   order         Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
   variant       ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
   review        Review?
+  returnRequest ReturnRequest?
 
   @@index([orderId])
   @@index([variantId])
   @@map("order_items")
+}
+
+model ReturnRequest {
+  id          BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  orderItemId BigInt    @unique @map("order_item_id") @db.UnsignedBigInt
+  kind        String    @db.VarChar(16)
+  status      String    @default("REQUESTED") @db.VarChar(16)
+  reason      String    @db.VarChar(500)
+  adminNote   String?   @map("admin_note") @db.VarChar(500)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.DateTime(3)
+  orderItem   OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt, id])
+  @@map("return_requests")
 }
 
 model Review {

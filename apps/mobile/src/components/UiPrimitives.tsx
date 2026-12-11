@@ -135,7 +135,7 @@ export function StatusBadge({
 
 /**
  * Soft-curved garment lookbook visual frame with layered ambient depth, atelier garment
- * illustration for local garment:// tokens, and fade-in loading for remote URLs.
+ * illustration for local garment:// tokens, and remote product images.
  */
 export function GarmentArtwork({
   uri,
@@ -146,6 +146,7 @@ export function GarmentArtwork({
   frameless = false,
   sharpBottom = false,
   overrideToneHex,
+  fit = 'cover',
 }: {
   uri?: string;
   altText: string;
@@ -155,9 +156,9 @@ export function GarmentArtwork({
   frameless?: boolean;
   sharpBottom?: boolean;
   overrideToneHex?: string;
+  fit?: 'cover' | 'contain';
 }): React.ReactElement {
-  const [imgFailed, setImgFailed] = useState(false);
-  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const [failedUri, setFailedUri] = useState<string>();
   const sizeStyle: ViewStyle = aspectRatio ? { aspectRatio } : { height };
   const cornerStyle: ViewStyle | undefined = sharpBottom
     ? { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }
@@ -178,7 +179,7 @@ export function GarmentArtwork({
           source={localAsset}
           accessibilityLabel={altText}
           style={[styles.artImage, { height: '100%' }]}
-          resizeMode="cover"
+          resizeMode={fit}
         />
       </View>
     );
@@ -236,13 +237,13 @@ export function GarmentArtwork({
     );
   }
 
-  if (!uri || imgFailed) {
+  if (!uri || uri === failedUri) {
     return (
       <View
         style={[styles.artContainer, styles.artFallback, sizeStyle]}
         accessibilityLabel={altText}
       >
-        <Text style={styles.artFallbackText}>{altText || 'Ảnh sản phẩm'}</Text>
+        <Text style={styles.artFallbackText}>{uri ? 'Không tải được ảnh' : 'Chưa có ảnh'}</Text>
       </View>
     );
   }
@@ -250,22 +251,16 @@ export function GarmentArtwork({
   const resolvedUri = resolveApiMediaUrl(uri);
 
   return (
-    <Animated.View style={[styles.artImageWrap, sizeStyle, { opacity: fadeAnim }]}>
+    <View style={[styles.artImageWrap, frameless && styles.artContainerFrameless, cornerStyle, sizeStyle]}>
       <Image
         source={{ uri: resolvedUri }}
         accessibilityLabel={altText}
-        onLoad={() =>
-          Animated.timing(fadeAnim, {
-            toValue: 1,
-            duration: 280,
-            useNativeDriver: USE_NATIVE_DRIVER,
-          }).start()
-        }
-        onError={() => setImgFailed(true)}
+        key={uri}
+        onError={() => setFailedUri(uri)}
         style={[styles.artImage, { height: '100%' }]}
-        resizeMode="cover"
+        resizeMode={fit}
       />
-    </Animated.View>
+    </View>
   );
 }
 
@@ -358,6 +353,7 @@ export function FieldInput({
     <View style={styles.fieldGroup}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TextInput
+        accessibilityLabel={label}
         placeholderTextColor={colors.muted}
         onFocus={(e) => {
           setFocused(true);

@@ -436,6 +436,11 @@ export function CheckoutScreen(): React.ReactElement {
                     </View>
                     <Text style={styles.itemMeta}>{addr.phone}</Text>
                     <Text style={styles.addrBody}>{addr.addressText}</Text>
+                    {addr.distanceKm !== undefined ? (
+                      <Text style={styles.addrBody}>
+                        {addr.distanceKm.toLocaleString('vi-VN')} km đường chim bay từ điểm gửi
+                      </Text>
+                    ) : null}
                   </InteractiveCard>
                 );
               })}
@@ -469,37 +474,39 @@ export function CheckoutScreen(): React.ReactElement {
             <Text style={styles.summaryLabel}>Tổng thanh toán COD</Text>
             <Text style={styles.summaryValue}>{formatVnd(cart.subtotal)}</Text>
           </View>
-          <Text style={styles.idemMeta}>Idempotency-Key: {idempotencyKey}</Text>
-
-          <View style={styles.divider} />
-          <FieldInput
-            label="Mã ưu đãi / Voucher (P1 Preview)"
-            value={voucherInput}
-            onChangeText={setVoucherInput}
-            autoCapitalize="characters"
-            placeholder="Nhập HELLO, FREESHIP, SOI50K hoặc SOI50..."
-          />
-          <View style={styles.rowBetween}>
-            <EditorialButton
-              label="Kiểm tra mã"
-              variant="secondary"
-              compact
-              onPress={() => {
-                const code = voucherInput.trim().toUpperCase();
-                const match = DEMO_VOUCHERS.find((v) => v.code === code);
-                if (match) {
-                  setAppliedVoucherNote(
-                    `Mã ${match.code}: ${match.description}. (Lưu ý: OpenAPI MVP A tính tổng server nguyên giá, voucher áp dụng từ P1-02).`,
-                  );
-                } else {
-                  setAppliedVoucherNote('Mã không hợp lệ. Thử HELLO, FREESHIP, SOI50K hoặc SOI50.');
-                }
-              }}
-            />
-            {appliedVoucherNote ? (
-              <Text style={[styles.summaryMuted, { flex: 1 }]}>{appliedVoucherNote}</Text>
-            ) : null}
-          </View>
+          {fashionApi.isMockMode() ? (
+            <>
+              <View style={styles.divider} />
+              <FieldInput
+                label="Mã ưu đãi / Voucher (P1 Preview)"
+                value={voucherInput}
+                onChangeText={setVoucherInput}
+                autoCapitalize="characters"
+                placeholder="Nhập HELLO, FREESHIP, SOI50K hoặc SOI50..."
+              />
+              <View style={styles.rowBetween}>
+                <EditorialButton
+                  label="Kiểm tra mã"
+                  variant="secondary"
+                  compact
+                  onPress={() => {
+                    const code = voucherInput.trim().toUpperCase();
+                    const match = DEMO_VOUCHERS.find((v) => v.code === code);
+                    if (match) {
+                      setAppliedVoucherNote(
+                        `Mã ${match.code}: ${match.description}. (Lưu ý: OpenAPI MVP A tính tổng server nguyên giá, voucher áp dụng từ P1-02).`,
+                      );
+                    } else {
+                      setAppliedVoucherNote('Mã không hợp lệ. Thử HELLO, FREESHIP, SOI50K hoặc SOI50.');
+                    }
+                  }}
+                />
+                {appliedVoucherNote ? (
+                  <Text style={[styles.summaryMuted, { flex: 1 }]}>{appliedVoucherNote}</Text>
+                ) : null}
+              </View>
+            </>
+          ) : null}
         </View>
       </FadeSlideIn>
 
@@ -722,12 +729,6 @@ const styles = StyleSheet.create({
   },
   addrBody: { fontFamily: typography.sans, fontSize: 13, color: colors.ink },
   divider: { height: 1, backgroundColor: colors.border, marginVertical: spacing.xs },
-  idemMeta: {
-    fontFamily: typography.mono,
-    fontSize: 11,
-    color: colors.muted,
-    marginTop: spacing.xs,
-  },
   errorBanner: {
     backgroundColor: colors.dangerSoft,
     borderWidth: 1,

@@ -23,7 +23,7 @@
     "test:inventory": "npm run test:prepare && node --test test/inventory.integration.cjs",
     "test:product-images": "npm run test:prepare && node --test test/product-images.integration.cjs",
     "test:cart": "npm run test:prepare && node --test test/cart.integration.cjs",
-    "test": "npm run test:prepare && node --test test/config.unit.cjs test/user-role.unit.cjs test/session-http.unit.cjs test/m2-07.http.cjs test/health.e2e.cjs test/tryon.unit.cjs",
+    "test": "npm run test:prepare && node --test test/config.unit.cjs test/user-role.unit.cjs test/session-http.unit.cjs test/m2-07.http.cjs test/health.e2e.cjs test/tryon.unit.cjs test/groq.unit.cjs",
     "lint": "eslint src --max-warnings 0",
     "format:check": "prettier --check \"src/**/*.ts\" \"!src/generated/prisma/**\" eslint.config.mjs .prettierrc.json prisma.config.ts package.json tsconfig.json nest-cli.json \"test/**/*.cjs\""
   },

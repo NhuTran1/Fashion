@@ -24,6 +24,8 @@ import { CatalogScreen } from '../screens/customer/CatalogScreen';
 import { OrderDetailScreen, OrdersListScreen } from '../screens/customer/OrdersScreens';
 import { ProductDetailScreen } from '../screens/customer/ProductDetailScreen';
 import { AddressesScreen, ProfileScreen } from '../screens/customer/ProfileAddressesScreens';
+import { ShopChatDock } from './ShopChatDock';
+import { WishlistScreen } from '../screens/customer/WishlistScreen';
 import { TryOnStudioScreen } from '../screens/customer/TryOnStudioScreen';
 import { useApp } from '../state/AppContext';
 import { colors, radius, shadows, spacing, typography } from '../theme/tokens';
@@ -61,6 +63,7 @@ export function AppShell(): React.ReactElement {
   } = useApp();
   const { width } = useWindowDimensions();
   const [showQaBar, setShowQaBar] = useState(false);
+  const [shopChatOpen, setShopChatOpen] = useState(false);
   const [headerQuery, setHeaderQuery] = useState('');
   const [catalogSearchTrigger, setCatalogSearchTrigger] = useState<{
     q: string;
@@ -281,6 +284,8 @@ export function AppShell(): React.ReactElement {
                   onPress={() => navigate({ name: 'addresses' })}
                 />
               ) : null}
+              {!fashionApi.isMockMode() ? <NavTab label="Trợ lý mua sắm" active={shopChatOpen}
+                onPress={() => setShopChatOpen(true)} /> : null}
               <NavTab
                 label="Quản trị"
                 active={route.name === 'admin'}
@@ -370,12 +375,14 @@ export function AppShell(): React.ReactElement {
           <CatalogScreen
             viewMode={route.view ?? 'home'}
             externalSearch={catalogSearchTrigger}
+            onOpenChat={() => setShopChatOpen(true)}
           />
         ) : null}
         {route.name === 'product' ? (
           <ProductDetailScreen
             productId={route.productId}
             initialColor={route.initialColor}
+            initialVariantId={route.initialVariantId}
           />
         ) : null}
         {route.name === 'tryon' ? (
@@ -386,6 +393,7 @@ export function AppShell(): React.ReactElement {
         ) : null}
         {route.name === 'auth' ? <AuthScreen initialMode={route.mode} /> : null}
         {route.name === 'profile' ? <ProfileScreen /> : null}
+        {route.name === 'wishlist' ? <WishlistScreen /> : null}
         {route.name === 'addresses' ? <AddressesScreen /> : null}
         {route.name === 'cart' ? <CartScreen /> : null}
         {route.name === 'checkout' ? <CheckoutScreen /> : null}
@@ -446,6 +454,8 @@ export function AppShell(): React.ReactElement {
           />
         </View>
       ) : null}
+      {route.name !== 'admin' && !fashionApi.isMockMode() ?
+        <ShopChatDock open={shopChatOpen} setOpen={setShopChatOpen} /> : null}
     </SafeAreaView>
   );
 }

@@ -202,6 +202,39 @@ test('search uses product name or slug and combines with category and variant fi
   );
 });
 
+test('catalog searches active SKU and applies price and stock to the same variant', async () => {
+  const sku = await readPage({ q: 'm402-basic-0' });
+  assert.deepEqual(
+    sku.items.map((item) => item.id),
+    [productIds['m402-basic']],
+  );
+  assert.equal((await readPage({ q: 'm402-basic-2' })).total, 0);
+  assert.equal((await readPage({ q: 'catalog fixture' })).total, 4);
+
+  const available = await readPage({
+    minPrice: '10.00',
+    maxPrice: '12',
+    inStock: 'true',
+    color: 'Black',
+  });
+  assert.deepEqual(
+    available.items.map((item) => item.id),
+    [productIds['m402-basic']],
+  );
+  assert.deepEqual(
+    available.items[0].variants.map((variant) => variant.price),
+    ['10.00'],
+  );
+  assert.equal(
+    (await readPage({ minPrice: '10.01', inStock: 'true' })).total,
+    0,
+  );
+  assert.equal(
+    (await readPage({ size: 'M', maxPrice: '10.00', inStock: 'true' })).total,
+    0,
+  );
+});
+
 test('invalid catalog queries return the validation contract', async () => {
   for (const query of [
     'page=0',
@@ -213,6 +246,10 @@ test('invalid catalog queries return the validation contract', async () => {
     'sort=UNKNOWN',
     'q=',
     'unknown=true',
+    'minPrice=-1',
+    'maxPrice=20.001',
+    'minPrice=5&maxPrice=4',
+    'inStock=1',
   ]) {
     const response = await fetch(endpoint + '?' + query);
     assert.equal(response.status, 400, query);

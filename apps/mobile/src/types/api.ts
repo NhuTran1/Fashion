@@ -86,7 +86,13 @@ export interface CsrfResponse {
   csrfToken: string;
 }
 
+export interface DeliveryPoint { latitude: number; longitude: number }
+export interface StoreLocation extends DeliveryPoint { label: string; demo: boolean }
+export interface AddressParts { street: string; ward: string; province: string }
+
 export interface AddressInput {
+  deliveryPoint?: DeliveryPoint | null;
+  addressParts?: AddressParts | null;
   name: string;
   phone: string;
   addressText: string;
@@ -96,6 +102,9 @@ export interface AddressInput {
 export type AddressPatch = Partial<AddressInput>;
 
 export interface Address {
+  deliveryPoint?: DeliveryPoint;
+  addressParts?: AddressParts;
+  distanceKm?: number;
   id: EntityId;
   name: string;
   phone: string;
@@ -158,6 +167,9 @@ export interface ProductInput {
   name: string;
   slug: string;
   description: string;
+  material?: string;
+  careInstructions?: string;
+  sizeGuide?: string;
   status: CatalogStatus;
 }
 
@@ -169,6 +181,9 @@ export interface Product {
   name: string;
   slug: string;
   description: string;
+  material?: string;
+  careInstructions?: string;
+  sizeGuide?: string;
   status: CatalogStatus;
   variants: Variant[];
   images: ProductImage[];
@@ -202,6 +217,7 @@ export interface CheckoutInput {
 }
 
 export interface OrderAddressSnapshot {
+  deliveryPoint?: DeliveryPoint;
   name: string;
   phone: string;
   addressText: string;
@@ -310,6 +326,11 @@ export interface ProductQueryParams {
   categoryId?: EntityId;
   size?: string;
   color?: string;
+  minPrice?: string;
+  maxPrice?: string;
+  inStock?: boolean;
+  material?: string;
+  minRating?: number;
   sort?: ProductSort;
 }
 
@@ -353,7 +374,8 @@ export type ExtractTargetMode = 'upper' | 'full' | 'accessories';
 
 export interface TryOnConfig {
   enabled: boolean;
-  provider: 'colab-gpu' | 'fastapi-local' | 'disabled';
+  provider: 'fashn-gpu' | 'disabled';
+  readiness?: 'ready' | 'feature_disabled' | 'worker_unreachable' | 'model_not_ready';
   consentVersion: string;
   imageTtlMinutes: number;
   supportedRatios: TryOnAspectRatio[];
@@ -381,4 +403,34 @@ export interface ExtractedGarmentResult {
   imageBase64: string;
   mimeType: string;
   dataUri: string;
+}
+
+export interface ShopAssistantReply {
+  reply: string;
+  products: Product[];
+  source: 'groq' | 'catalog';
+}
+
+export interface SalesReport {
+  days: number;
+  orders: number;
+  delivered: number;
+  sales: string;
+  rows: Array<{ date: string; orders: number; delivered: number; sales: string }>;
+}
+
+export type ReturnKind = 'EXCHANGE' | 'RETURN';
+export type ReturnStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'RECEIVED';
+export interface OrderReturn {
+  id: EntityId;
+  itemId: EntityId;
+  orderId: EntityId;
+  productName: string;
+  sku: string;
+  quantity: number;
+  kind: ReturnKind;
+  status: ReturnStatus;
+  reason: string;
+  note?: string;
+  createdAt: string;
 }

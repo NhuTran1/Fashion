@@ -75,6 +75,7 @@ export class ProductImagesService {
     actorId: bigint,
     productId: bigint,
     file: UploadedProductImage,
+    altText?: string,
   ) {
     const format = validateUpload(file);
     const product = await this.database.client.product.findUnique({
@@ -85,7 +86,10 @@ export class ProductImagesService {
 
     const storageKey = await this.storage.save(file.buffer, format);
     try {
-      const image = await this.insertImage(actorId, productId, { storageKey });
+      const image = await this.insertImage(actorId, productId, {
+        storageKey,
+        altText,
+      });
       return catalogImage(image, 'admin');
     } catch (error) {
       // Nếu mất kết nối lúc commit, chỉ xóa file khi xác minh DB không tham chiếu.

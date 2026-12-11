@@ -1,3 +1,4 @@
+import { DeliveryPointButton } from '../../components/DeliveryPointButton';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { fashionApi } from '../../api/client';
@@ -463,6 +464,7 @@ export function AdminOrdersPanel(): React.ReactElement {
             Giao đến: {selectedOrder.address.name} ({selectedOrder.address.phone})
           </Text>
           <Text style={styles.mutedText}>{selectedOrder.address.addressText}</Text>
+          <DeliveryPointButton point={selectedOrder.address.deliveryPoint} />
 
           {selectedOrder.items.map((item) => (
             <View key={item.id} style={styles.rowBetween}>

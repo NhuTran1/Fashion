@@ -8,6 +8,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { findProductImageForColor } from '../utils/product-images';
 import { fashionApi } from '../api/client';
 import { useApp } from '../state/AppContext';
 import {
@@ -136,7 +137,7 @@ export function QuickViewModal({
             <View style={[styles.contentRow, isCompact && styles.contentRowMobile]}>
               <View style={[styles.artCol, isCompact && styles.artColMobile]}>
                 <GarmentArtwork
-                  uri={product.images[0]?.url}
+                  uri={(findProductImageForColor(product.images, selectedColor) ?? product.images[0])?.url}
                   altText={product.name}
                   aspectRatio={isCompact ? undefined : 3 / 4}
                   height={isCompact ? 200 : undefined}

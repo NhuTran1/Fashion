@@ -4,6 +4,9 @@ import { FadeSlideIn } from '../../components/Motion';
 import { EditorialButton, StateCard, StatusBadge } from '../../components/UiPrimitives';
 import { useApp } from '../../state/AppContext';
 import { colors, radius, shadows, spacing, typography } from '../../theme/tokens';
+import { fashionApi } from '../../api/client';
+import { AdminReturnsPanel } from '../../components/ReturnPanels';
+import { AdminSalesPanel } from './AdminSalesPanel';
 import { AdminCatalogPanel } from './AdminCatalogPanel';
 import {
   AdminInventoryPanel,
@@ -12,7 +15,7 @@ import {
   AdminUsersPanel,
 } from './AdminOperationsPanels';
 
-type AdminTab = 'orders' | 'catalog' | 'inventory' | 'reviews' | 'users';
+type AdminTab = 'orders' | 'catalog' | 'inventory' | 'reviews' | 'users' | 'report' | 'returns';
 
 /**
  * Web-first Admin & Staff Operations Workspace with soft rounded panels,
@@ -81,6 +84,10 @@ export function AdminWorkspaceScreen({
     },
     { id: 'reviews', label: 'Kiểm duyệt Đánh giá', allowed: user.role === 'ADMIN' },
     { id: 'users', label: 'Tài khoản & RBAC', allowed: user.role === 'ADMIN' },
+    ...(!fashionApi.isMockMode() && user.role === 'ADMIN' ? [
+      { id: 'report' as const, label: 'Báo cáo bán hàng', allowed: true },
+      { id: 'returns' as const, label: 'Đổi trả', allowed: true },
+    ] : []),
   ];
 
   const isWide = width >= 900;
@@ -172,6 +179,8 @@ export function AdminWorkspaceScreen({
           {activeTab === 'inventory' ? <AdminInventoryPanel /> : null}
           {activeTab === 'reviews' ? <AdminReviewsPanel /> : null}
           {activeTab === 'users' ? <AdminUsersPanel /> : null}
+          {activeTab === 'report' && user.role === 'ADMIN' ? <AdminSalesPanel /> : null}
+          {activeTab === 'returns' && user.role === 'ADMIN' ? <AdminReturnsPanel /> : null}
         </FadeSlideIn>
       </ScrollView>
     </View>

@@ -517,12 +517,18 @@ class MockFashionServer {
     if (params.categoryId) {
       filtered = filtered.filter((p) => p.categoryId === params.categoryId);
     }
-    if (params.size) {
-      filtered = filtered.filter((p) => p.variants.some((v) => v.size === params.size));
-    }
-    if (params.color) {
-      filtered = filtered.filter((p) => p.variants.some((v) => v.color === params.color));
-    }
+    filtered = filtered
+      .map((product) => ({
+        ...product,
+        variants: product.variants.filter((variant) =>
+          (!params.size || variant.size === params.size) &&
+          (!params.color || variant.color === params.color) &&
+          (!params.minPrice || Number(variant.price) >= Number(params.minPrice)) &&
+          (!params.maxPrice || Number(variant.price) <= Number(params.maxPrice)) &&
+          (!params.inStock || variant.stockQuantity > 0),
+        ),
+      }))
+      .filter((product) => product.variants.length > 0);
 
     const sort = params.sort ?? 'NEWEST';
     filtered.sort((a, b) => {
@@ -1064,6 +1070,9 @@ class MockFashionServer {
       name: input.name.trim(),
       slug: input.slug.trim(),
       description: input.description.trim(),
+      material: input.material?.trim() || undefined,
+      careInstructions: input.careInstructions?.trim() || undefined,
+      sizeGuide: input.sizeGuide?.trim() || undefined,
       status: input.status,
       variants: [],
       images: [],
@@ -1088,7 +1097,8 @@ class MockFashionServer {
         patch.name !== undefined ||
         patch.slug !== undefined ||
         patch.categoryId !== undefined ||
-        patch.status !== undefined
+        patch.status !== undefined || patch.material !== undefined ||
+        patch.careInstructions !== undefined || patch.sizeGuide !== undefined
       ) {
         throw this.fail(
           403,
@@ -1104,6 +1114,9 @@ class MockFashionServer {
     if (patch.name !== undefined) product.name = patch.name.trim();
     if (patch.slug !== undefined) product.slug = patch.slug.trim();
     if (patch.description !== undefined) product.description = patch.description.trim();
+    if (patch.material !== undefined) product.material = patch.material.trim() || undefined;
+    if (patch.careInstructions !== undefined) product.careInstructions = patch.careInstructions.trim() || undefined;
+    if (patch.sizeGuide !== undefined) product.sizeGuide = patch.sizeGuide.trim() || undefined;
     if (patch.status !== undefined) product.status = patch.status;
     return {
       ...product,

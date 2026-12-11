@@ -48,6 +48,9 @@ function productFields(
 ): Prisma.ProductUncheckedUpdateInput;
 function productFields({
   categoryId,
+  material,
+  careInstructions,
+  sizeGuide,
   ...fields
 }: UpdateProductDto): Prisma.ProductUncheckedUpdateInput {
   const id = categoryId === undefined ? undefined : BigInt(categoryId);
@@ -58,7 +61,16 @@ function productFields({
   ) {
     throw new BadRequestException();
   }
-  return { ...fields, categoryId: id };
+  return {
+    ...fields,
+    categoryId: id,
+    material: material === undefined ? undefined : material.trim() || null,
+    careInstructions:
+      careInstructions === undefined
+        ? undefined
+        : careInstructions.trim() || null,
+    sizeGuide: sizeGuide === undefined ? undefined : sizeGuide.trim() || null,
+  };
 }
 
 @Injectable()

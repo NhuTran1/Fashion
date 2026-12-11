@@ -1,5 +1,7 @@
+import { DeliveryPointButton } from '../../components/DeliveryPointButton';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { CustomerReturnsPanel } from '../../components/ReturnPanels';
 import { fashionApi } from '../../api/client';
 import {
   AnimatedProgressTrack,
@@ -160,6 +162,7 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
     user,
     navigate,
     goBack,
+    refreshCart,
     reviewedOrderItems,
     markOrderItemReviewed,
     handleApiError,
@@ -171,6 +174,7 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
   const [error, setError] = useState<string | null>(null);
   const [isNotFound, setIsNotFound] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [reordering, setReordering] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
   /** Load single Customer-owned order detail. */
@@ -292,6 +296,7 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
           <Text style={styles.boldText}>{order.address.name}</Text>
           <Text style={styles.metaText}>{order.address.phone}</Text>
           <Text style={styles.bodyText}>{order.address.addressText}</Text>
+          <DeliveryPointButton point={order.address.deliveryPoint} />
 
           {order.status === 'PENDING' ? (
             <View style={styles.cancelWrap}>
@@ -310,6 +315,18 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
       <FadeSlideIn delay={70} distance={12}>
         <View style={[styles.card, shadows.card]}>
           <Text style={styles.sectionHeading}>Sản phẩm trong đơn</Text>
+          {!fashionApi.isMockMode() ? (
+            <EditorialButton label="Mua lại · Thêm vào giỏ" variant="secondary" loading={reordering} onPress={async () => {
+              setReordering(true);
+              try {
+                await fashionApi.reorder(order.id);
+                await refreshCart();
+                navigate({ name: 'cart' });
+              } catch (err) {
+                showToast('error', handleApiError(err, 'Chưa thể thêm lại các món trong đơn.'));
+              } finally { setReordering(false); }
+            }} />
+          ) : null}
           {order.items.map((line) => (
             <OrderItemReviewRow
               key={line.id}
@@ -334,6 +351,7 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
           </View>
         </View>
       </FadeSlideIn>
+      {order.status === 'DELIVERED' && !fashionApi.isMockMode() ? <CustomerReturnsPanel order={order} /> : null}
     </ScrollView>
   );
 }

@@ -49,6 +49,21 @@ export class CreateProductDto extends CreateCategoryDto {
 
   @IsString()
   description!: string;
+
+  @ValidateIf((_input, value) => value !== undefined)
+  @IsString()
+  @MaxLength(191)
+  material?: string;
+
+  @ValidateIf((_input, value) => value !== undefined)
+  @IsString()
+  @MaxLength(1000)
+  careInstructions?: string;
+
+  @ValidateIf((_input, value) => value !== undefined)
+  @IsString()
+  @MaxLength(2000)
+  sizeGuide?: string;
 }
 
 export class UpdateProductDto extends UpdateCategoryDto {
@@ -59,6 +74,21 @@ export class UpdateProductDto extends UpdateCategoryDto {
   @ValidateIf((_input, value) => value !== undefined)
   @IsString()
   description?: string;
+
+  @ValidateIf((_input, value) => value !== undefined)
+  @IsString()
+  @MaxLength(191)
+  material?: string;
+
+  @ValidateIf((_input, value) => value !== undefined)
+  @IsString()
+  @MaxLength(1000)
+  careInstructions?: string;
+
+  @ValidateIf((_input, value) => value !== undefined)
+  @IsString()
+  @MaxLength(2000)
+  sizeGuide?: string;
 }
 
 export class CreateVariantDto {

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { fashionApi } from '../../api/client';
+import { DeliveryMap } from '../../components/DeliveryMap';
 import { FadeSlideIn } from '../../components/Motion';
 import {
   EditorialButton,
@@ -10,7 +11,8 @@ import {
 } from '../../components/UiPrimitives';
 import { useApp } from '../../state/AppContext';
 import { colors, radius, shadows, spacing, typography } from '../../theme/tokens';
-import { Address, EntityId } from '../../types/api';
+import { Address, AddressParts, DeliveryPoint, EntityId, StoreLocation } from '../../types/api';
+import { deliveryDistanceKm, formatDistance } from '../../utils/delivery';
 
 /** Authenticated user profile screen supporting getMe and logout (M1-09). */
 export function ProfileScreen(): React.ReactElement {
@@ -75,6 +77,10 @@ export function ProfileScreen(): React.ReactElement {
           <View style={styles.actionsCol}>
             {user.role === 'CUSTOMER' ? (
               <>
+                {!fashionApi.isMockMode() ? (
+                  <EditorialButton label="Sản phẩm yêu thích" variant="secondary"
+                    onPress={() => navigate({ name: 'wishlist' })} />
+                ) : null}
                 <EditorialButton
                   label="Sổ địa chỉ giao hàng"
                   variant="secondary"
@@ -120,6 +126,16 @@ export function AddressesScreen(): React.ReactElement {
   const [addressText, setAddressText] = useState('');
   const [isDefault, setIsDefault] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState<EntityId>();
+  const [removing, setRemoving] = useState(false);
+  const [parts, setParts] = useState<AddressParts>({ street: '', ward: '', province: '' });
+  const [point, setPoint] = useState<DeliveryPoint>();
+  const [origin, setOrigin] = useState<StoreLocation>();
+  const [showMap, setShowMap] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [mapError, setMapError] = useState('');
+  const live = !fashionApi.isMockMode();
+  const hasMap = Platform.OS === 'web' && live;
   const [saveError, setSaveError] = useState<string | null>(null);
 
   /** Load Customer's owned addresses from API. */
@@ -150,6 +166,10 @@ export function AddressesScreen(): React.ReactElement {
   /** Open form pre-filled to edit an existing address or blank to create a new one. */
   const openEditor = (addr?: Address) => {
     setSaveError(null);
+    setPoint(addr?.deliveryPoint);
+    setParts(addr?.addressParts ?? { street: '', ward: '', province: '' });
+    setShowMap(false);
+    setMapError('');
     if (addr) {
       setEditingId(addr.id);
       setName(addr.name);
@@ -169,7 +189,17 @@ export function AddressesScreen(): React.ReactElement {
   /** Submit new or updated address while preserving user inputs if save fails. */
   const handleSave = async () => {
     setSaveError(null);
-    if (!name.trim() || !phone.trim() || !addressText.trim()) {
+    const structured = Object.values(parts).some((value) => value.trim());
+    if (structured && Object.values(parts).some((value) => !value.trim())) {
+      setSaveError('Nhập đủ số nhà/đường, phường/xã và tỉnh/thành.');
+      return;
+    }
+    const text = structured ? [parts.street, parts.ward, parts.province].map((value) => value.trim()).join(', ') : addressText.trim();
+    const location = live ? {
+      ...(hasMap ? { deliveryPoint: point ?? null } : {}),
+      addressParts: structured ? parts : null,
+    } : {};
+    if (!name.trim() || !phone.trim() || !text) {
       setSaveError('Vui lòng nhập đầy đủ tên người nhận, số điện thoại và địa chỉ.');
       return;
     }
@@ -179,7 +209,8 @@ export function AddressesScreen(): React.ReactElement {
         await fashionApi.updateAddress(editingId, {
           name: name.trim(),
           phone: phone.trim(),
-          addressText: addressText.trim(),
+          addressText: text,
+          ...location,
           isDefault,
         });
         showToast('success', 'Đã cập nhật địa chỉ giao hàng.');
@@ -187,7 +218,8 @@ export function AddressesScreen(): React.ReactElement {
         await fashionApi.createAddress({
           name: name.trim(),
           phone: phone.trim(),
-          addressText: addressText.trim(),
+          addressText: text,
+          ...location,
           isDefault,
         });
         showToast('success', 'Đã thêm địa chỉ giao hàng mới.');
@@ -198,6 +230,47 @@ export function AddressesScreen(): React.ReactElement {
       setSaveError(handleApiError(err, 'Không thể lưu địa chỉ.'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  /** Mở bản đồ theo yêu cầu để trình duyệt chỉ tải ô bản đồ khi cần. */
+  const openMap = async () => {
+    if (showMap) { setShowMap(false); return; }
+    setMapError('');
+    try {
+      setOrigin(origin ?? await fashionApi.getStoreLocation());
+      setShowMap(true);
+    } catch {
+      setMapError('Chưa tải được bản đồ. Bạn vẫn có thể lưu địa chỉ bằng chữ.');
+    }
+  };
+
+  const locate = () => {
+    if (!navigator.geolocation) {
+      setMapError('Trình duyệt chưa hỗ trợ vị trí. Bạn có thể chấm điểm trên bản đồ.');
+      return;
+    }
+    setLocating(true);
+    setMapError('');
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      setPoint({ latitude: coords.latitude, longitude: coords.longitude });
+      setLocating(false);
+    }, () => {
+      setMapError('Chưa lấy được vị trí. Hãy cấp quyền hoặc chọn điểm bằng tay.');
+      setLocating(false);
+    }, { timeout: 8000 });
+  };
+
+  const openDirections = async (target: DeliveryPoint) => {
+    try {
+      const from = origin ?? await fashionApi.getStoreLocation();
+      const route = new URL('https://www.google.com/maps/dir/');
+      route.searchParams.set('api', '1');
+      route.searchParams.set('origin', `${from.latitude},${from.longitude}`);
+      route.searchParams.set('destination', `${target.latitude},${target.longitude}`);
+      await Linking.openURL(route.toString());
+    } catch {
+      showToast('error', 'Chưa mở được chỉ đường.');
     }
   };
 
@@ -253,6 +326,9 @@ export function AddressesScreen(): React.ReactElement {
                 </View>
                 <Text style={styles.addrPhone}>{addr.phone}</Text>
                 <Text style={styles.addrText}>{addr.addressText}</Text>
+                {addr.distanceKm !== undefined ? <Text style={styles.addrText}>Cách điểm gửi khoảng {formatDistance(addr.distanceKm)} theo đường chim bay</Text> : null}
+                {addr.deliveryPoint ? <EditorialButton label="Xem đường đi trên bản đồ" compact variant="ghost"
+                  onPress={() => void openDirections(addr.deliveryPoint!)} /> : null}
                 <View style={styles.addrActions}>
                   <EditorialButton
                     label="Chỉnh sửa"
@@ -260,6 +336,25 @@ export function AddressesScreen(): React.ReactElement {
                     compact
                     onPress={() => openEditor(addr)}
                   />
+                  {!fashionApi.isMockMode() ? (
+                    <>
+                      <EditorialButton label={confirmRemove === addr.id ? 'Xác nhận xóa' : 'Xóa địa chỉ'}
+                        variant="danger" compact disabled={removing} onPress={async () => {
+                          if (confirmRemove !== addr.id) { setConfirmRemove(addr.id); return; }
+                          setRemoving(true);
+                          try {
+                            await fashionApi.removeAddress(addr.id);
+                            setConfirmRemove(undefined);
+                            if (editingId === addr.id) setShowForm(false);
+                            await fetchAddresses();
+                          } catch (err) {
+                            showToast('error', handleApiError(err, 'Không xóa được địa chỉ.'));
+                          } finally { setRemoving(false); }
+                        }} />
+                      {confirmRemove === addr.id ? <EditorialButton label="Giữ địa chỉ" compact variant="ghost"
+                        disabled={removing} onPress={() => setConfirmRemove(undefined)} /> : null}
+                    </>
+                  ) : null}
                   {!addr.isDefault ? (
                     <EditorialButton
                       label="Đặt làm mặc định"
@@ -296,9 +391,35 @@ export function AddressesScreen(): React.ReactElement {
               onChangeText={setPhone}
               keyboardType="phone-pad"
             />
+            {live ? <>
+              <FieldInput label="Số nhà, đường" value={parts.street} maxLength={220}
+                onChangeText={(street) => setParts({ ...parts, street })} />
+              <FieldInput label="Phường / xã" value={parts.ward} maxLength={100}
+                onChangeText={(ward) => setParts({ ...parts, ward })} />
+              <FieldInput label="Tỉnh / thành" value={parts.province} maxLength={100}
+                onChangeText={(province) => setParts({ ...parts, province })} />
+            </> : null}
+            {hasMap ? <>
+              <EditorialButton label={showMap ? 'Thu gọn bản đồ' : 'Chọn điểm giao trên bản đồ'}
+                compact variant="secondary" onPress={() => void openMap()} />
+              {showMap && origin ? <>
+                <Text style={styles.addrText}>Chạm vào bản đồ để ghim cổng hoặc điểm nhận hàng.</Text>
+                <DeliveryMap origin={origin} value={point} onSelect={setPoint} />
+                <EditorialButton label="Dùng vị trí của tôi" variant="ghost" compact loading={locating} onPress={locate} />
+                {point ? <>
+                  <Text style={styles.addrText}>Cách {origin.label.toLocaleLowerCase('vi')} khoảng {formatDistance(deliveryDistanceKm(origin, point))} theo đường chim bay</Text>
+                  <EditorialButton label="Bỏ ghim" variant="ghost" compact onPress={() => setPoint(undefined)} />
+                </> : null}
+              </> : null}
+              {point && !showMap ? <Text style={styles.addrText}>Đã ghim điểm giao.</Text> : null}
+              {mapError ? <Text style={styles.errorText}>{mapError}</Text> : null}
+            </> : null}
             <FieldInput
               label="Địa chỉ chi tiết"
-              value={addressText}
+              value={Object.values(parts).some(Boolean)
+                ? [parts.street, parts.ward, parts.province].filter(Boolean).join(', ')
+                : addressText}
+              editable={!Object.values(parts).some(Boolean)}
               onChangeText={setAddressText}
               multiline
             />

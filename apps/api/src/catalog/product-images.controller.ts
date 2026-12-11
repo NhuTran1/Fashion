@@ -27,6 +27,7 @@ import {
 import {
   CreateProductImageDto,
   UpdateProductImageDto,
+  UploadProductImageDto,
 } from './product-images.dto';
 import { ProductImagesService } from './product-images.service';
 
@@ -92,8 +93,8 @@ export class AdminProductImagesController {
       limits: {
         fileSize: MAX_PRODUCT_IMAGE_BYTES + 1,
         files: 1,
-        fields: 0,
-        parts: 2,
+        fields: 1,
+        parts: 3,
       },
     }),
   )
@@ -101,12 +102,14 @@ export class AdminProductImagesController {
     @Req() request: AdminWebRequest,
     @Param('productId') productId: string,
     @UploadedFile() file: UploadedProductImage | undefined,
+    @Body() { altText }: UploadProductImageDto,
   ) {
     if (!file || !Buffer.isBuffer(file.buffer)) throw new BadRequestException();
     return this.images.uploadImage(
       request.adminUserId,
       adminCatalogId(productId),
       file,
+      altText?.trim() || undefined,
     );
   }
 

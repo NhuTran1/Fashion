@@ -44,3 +44,11 @@ export class UpdateProductImageDto {
   @Max(2_147_483_647)
   sortOrder?: number;
 }
+
+/** Metadata tùy chọn đi cùng tệp khi tải ảnh từ Admin Web. */
+export class UploadProductImageDto {
+  @ValidateIf((_input, value) => value !== undefined)
+  @IsString()
+  @MaxLength(255)
+  altText?: string;
+}

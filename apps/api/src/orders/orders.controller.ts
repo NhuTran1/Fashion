@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service';
 import { requireJson, requireSessionCredentials } from '../auth/session-http';
+import { CartService } from '../cart/cart.service';
 import { CatalogPageQuery } from '../catalog/product-list.query';
 import { hasUserRole } from '../users/user-role.policy';
 import { CheckoutDto } from './checkout.dto';
@@ -38,6 +39,7 @@ export class OrdersController {
     private readonly auth: AuthService,
     private readonly checkout: CheckoutService,
     private readonly orders: OrdersService,
+    private readonly cart: CartService,
   ) {}
 
   /** Liệt kê đơn của Customer lấy từ phiên hiện tại. */
@@ -60,6 +62,28 @@ export class OrdersController {
   ) {
     const userId = await this.requireCustomerId(request, 'read');
     return this.orders.detail({ id: parseOrderId(orderId), userId });
+  }
+
+  /** Đọc đơn của chủ phiên rồi thêm lại toàn bộ dòng đơn theo tồn và giá hiện tại. */
+  @Post(':orderId/reorder')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async reorder(
+    @Req() request: IncomingMessage,
+    @Param('orderId') orderId: string,
+  ) {
+    const userId = await this.requireCustomerId(request, 'write');
+    const order = await this.orders.detail({
+      id: parseOrderId(orderId),
+      userId,
+    });
+    return this.cart.addCartItems(
+      userId,
+      order.items.map(({ variantId, quantity }) => ({
+        variantId: BigInt(variantId),
+        quantity,
+      })),
+    );
   }
 
   /** Hủy đơn PENDING của Customer và trả snapshot nếu gửi lại yêu cầu. */

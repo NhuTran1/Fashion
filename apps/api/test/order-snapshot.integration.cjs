@@ -127,6 +127,11 @@ function createSnapshot(input) {
 test('persists the order snapshot independently of later address, catalog and cart edits', async () => {
   const { address, cart, product, first, second, input } =
     await seedCheckout('immutable');
+  const deliveryPoint = { latitude: 10.8, longitude: 106.7 };
+  await db.address.update({
+    where: { id: address.id },
+    data: { deliveryPoint },
+  });
   const order = await createSnapshot({
     ...input,
     items: [...input.items].reverse(),
@@ -134,7 +139,10 @@ test('persists the order snapshot independently of later address, catalog and ca
 
   assert.equal(order.userId, input.userId);
   assert.equal(order.status, 'PENDING');
-  assert.deepEqual(order.addressSnapshot, shippingAddress);
+  assert.deepEqual(order.addressSnapshot, {
+    ...shippingAddress,
+    deliveryPoint,
+  });
   assert.equal(order.subtotal.toFixed(2), '0.50');
   assert.equal(order.shippingFee.toFixed(2), '0.00');
   assert.equal(order.total.toFixed(2), '0.50');
@@ -177,6 +185,7 @@ test('persists the order snapshot independently of later address, catalog and ca
         name: 'Tên mới',
         phone: '0911111111',
         addressText: '34 Đường mới',
+        deliveryPoint: { latitude: 10.9, longitude: 106.8 },
       },
     }),
     db.product.update({

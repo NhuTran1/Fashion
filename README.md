@@ -1,13 +1,48 @@
-# Fashion Store — Single-vendor E-commerce + AI Try-On (future)
+# SOI Atelier
 
-**Trạng thái:** PRD v1 và M1 gate đã được duyệt. Workspace có scaffold NestJS chạy local. Shell Expo đang chờ Antigravity. Theo dõi tiến độ tại [CURRENT_STATE](tracking/CURRENT_STATE.md).
+Cửa hàng thời trang một nhà bán với Customer và Admin. Expo phục vụ Web, Android và iOS. NestJS quản lý API và phiên truy cập. MySQL InnoDB lưu danh mục, kho, giỏ và đơn hàng. FastAPI chạy thử đồ FASHN VTON v1.5 trên GPU riêng.
 
-## Phạm vi đã chọn
-- **MVP A (ưu tiên):** Hoàn thiện luồng e-commerce với **Customer + Admin**: sản phẩm, biến thể, tồn kho, giỏ, checkout COD mô phỏng, đơn, đánh giá/bình luận và quản trị. Gateway mock/sandbox thuộc P1.
-- **MVP B:** Bổ sung **Staff** từ quyền vận hành đã xây ở MVP A; không viết lại modules hoặc hệ thống đơn hàng.
-- **AI branch:** thử đồ bằng ảnh (Python/FastAPI, pretrained model, Colab thử nghiệm) sau/nhẹ song song; mặc định OFF, không chặn MVP A/B.
-- **Không phải marketplace**: một cửa hàng, không có Seller/Shop approval/split orders.
-- **Stack:** Expo React Native + TypeScript; NestJS TypeScript; MySQL InnoDB; Docker local khi được duyệt.
+Xem [trạng thái dự án](tracking/CURRENT_STATE.md) và [báo cáo kiểm tra notebook, phạm vi và nghiệm thu](docs/10-TRYON-AUDIT.md).
+
+## Chạy cửa hàng local
+
+Dùng Node.js 24, npm và Docker Desktop. Với bản sao mới, chạy `npm ci` và tạo `.env` theo `.env.example`. Đặt `DATABASE_URL` trỏ tới MySQL dev, `AUTH_WEB_ORIGIN=http://localhost:8081` và `AUTH_DEV_HTTP_CORS=true`. Với bản vừa cập nhật, chạy migration mới trước khi mở API.
+
+```bash
+docker compose up -d --wait mysql
+node --env-file=.env node_modules/prisma/build/index.js migrate deploy --config apps/api/prisma.config.ts
+npm run db:generate -w @fashioncommerce/api
+npm run start:dev -w @fashioncommerce/api
+```
+
+Trong terminal khác, khởi chạy Expo Web với API thật.
+
+```bash
+EXPO_PUBLIC_USE_MOCK=false EXPO_PUBLIC_API_BASE_URL=http://localhost:3000/api/v1 npm run web -w @fashioncommerce/mobile
+```
+
+Truy cập [http://localhost:8081](http://localhost:8081). Trên thiết bị thật, cấu hình host LAN cho API và dùng địa chỉ LAN thay cho localhost. Xem [cách tạo, tải ảnh, xuất bản và kiểm tra mặt hàng](docs/11-WEB-CATALOG.md).
+
+## Trợ lý mua sắm và vận hành demo
+
+Xem [cách bật Groq, ghim địa chỉ và tải ảnh nhiều góc](docs/12-TRO-LY-VA-VAN-HANH-DEMO.md). Nếu bổ sung thanh toán online ở giai đoạn sau, xem [hướng dẫn VNPay sandbox](docs/13-VNPAY-SANDBOX.md).
+
+## Bật thử đồ AI
+
+Làm theo [hướng dẫn worker GPU, kiểm thử và chi phí](services/ai/README.md). Lấy ảnh sản phẩm JPEG/PNG từ phần quản trị. Nếu sản phẩm có nhiều màu, lưu ảnh chính diện riêng cho từng màu và đặt mô tả ảnh dạng `Áo sơ mi chính diện | Xanh ngọc` với phần sau dấu `|` trùng tên màu của biến thể. Nếu sản phẩm chỉ có một màu, hệ thống dùng ảnh đầu tiên theo thứ tự quản trị khi chưa có nhãn màu.
+
+Khi worker đã sẵn sàng, bật `TRYON_ENABLED=true` và đặt `AI_SERVICE_URL` cùng `AI_SERVICE_TOKEN` trong môi trường NestJS. Khởi động lại API và kiểm tra `GET /api/v1/tryon/config` trả `enabled: true` và `readiness: "ready"`. Nếu máy chủ thử đồ chưa sẵn sàng, vào **Xem trạng thái phòng thử → Kiểm tra lại AI**. Link `COLAB_VTON_URL` của notebook cũ dùng cho tách trang phục. Studio cần một worker có `GET /health` trả `tryon_ready: true` và hỗ trợ `POST /tryon/infer`. Trong trang chi tiết, bấm **Thử đồ AI với ảnh của bạn**, đăng nhập, chụp hoặc chọn ảnh, xác nhận đồng ý xử lý ảnh rồi gửi thử. Kết quả có thanh so sánh, tải JPG trên Web và nút thêm biến thể đang chọn vào giỏ. Người dùng có thể thử tiếp với ảnh đã tải lên trong thời hạn lưu tạm.
+
+`POST /api/v1/tryon/persons` nhận multipart `file` và `consent=true`. `POST /api/v1/tryon/jobs` nhận JSON có `personImageKey`, `productId`, `variantId`, `garmentType` và `aspectRatio`. Web sử dụng cookie phiên và CSRF cho thao tác ghi. Native sử dụng bearer token. Theo dõi qua `GET /api/v1/tryon/jobs/{id}`. Chỉ chủ sở hữu có thể đọc ảnh qua URL kết quả, xóa lượt qua `DELETE /api/v1/tryon/jobs/{id}` hoặc xóa ảnh và các lượt liên quan qua `DELETE /api/v1/tryon/persons/{key}`.
+
+## Triển khai
+
+- Dùng MySQL có backup, chạy `prisma migrate deploy` qua một tiến trình triển khai và kiểm tra `db:status` trước khi phát hành. Dùng dữ liệu seed cho môi trường dev/test.
+- Build API với `npm run build -w @fashioncommerce/api`. Đặt `NODE_ENV=production`, URL database và bí mật qua môi trường triển khai. Khởi động bằng `npm run start -w @fashioncommerce/api`.
+- Build Web với `npm exec -w @fashioncommerce/mobile -- expo export --platform web`. Phục vụ bản build qua HTTPS, proxy cùng origin từ `/api/v1` tới NestJS và dùng `AUTH_WEB_ORIGIN` đúng domain. Đặt URL HTTPS tuyệt đối khi build native.
+- Lưu ảnh catalog trong volume bền vững. Dành volume hoặc thư mục riêng chỉ API truy cập cho ảnh thử đồ. Cấu hình quyền thư mục, TLS nội bộ, dung lượng request, token worker, thời hạn ảnh và kiểm tra health.
+- Giữ một tiến trình NestJS cho trạng thái hàng đợi hiện tại và một worker trên mỗi GPU. Job đang chạy mất khi API khởi động lại. Dùng queue bền vững, storage private dùng chung và hạn mức tập trung trước khi mở rộng nhiều replica.
+- Bật AI sau khi đã chạy thử ảnh thực trên GPU, đo thời gian xử lý và kiểm tra thao tác xóa. Cửa hàng có thể chạy với `TRYON_ENABLED=false` khi worker chưa sẵn sàng.
 
 ## Khởi động API local
 
@@ -21,7 +56,7 @@ npm run start:dev --workspace apps/api
 
 Trong một terminal khác, gọi `Invoke-RestMethod http://127.0.0.1:3000/api/v1/health`. API trả HTTP 200 với `{"status":"ok"}`. Endpoint kiểm tra tiến trình HTTP, còn tình trạng MySQL được theo dõi bằng healthcheck Docker. `GET /` vẫn dùng được để kiểm tra scaffold.
 
-API đọc `APP_HOST` và `APP_PORT` từ `.env` ở root, mặc định `127.0.0.1` và `3000`. Biến môi trường đã có trong terminal được ưu tiên. `APP_HOST` nhận địa chỉ IP, `APP_PORT` nhận số nguyên từ 1 đến 65535. Khi có shell Expo trong `apps/mobile`, dùng [quy ước workspace trong tài liệu bàn giao](contracts/README.md).
+API đọc `APP_HOST` và `APP_PORT` từ `.env` ở root, mặc định `127.0.0.1` và `3000`. Biến môi trường đã có trong terminal được ưu tiên. `APP_HOST` nhận địa chỉ IP, `APP_PORT` nhận số nguyên từ 1 đến 65535. Expo nằm trong `apps/mobile`.
 
 ### Kiểm tra mã nguồn API
 
@@ -76,7 +111,7 @@ Dùng `docker compose restart mysql` để khởi động lại và `docker comp
 
 | File | Công nghệ và chức năng |
 |---|---|
-| `apps/api/prisma/schema.prisma` | Prisma ORM 7 mô tả tám bảng nền tảng và quan hệ MySQL. |
+| `apps/api/prisma/schema.prisma` | Prisma ORM 7 mô tả mô hình dữ liệu và quan hệ MySQL. |
 | `apps/api/prisma.config.ts` | Prisma CLI đọc vị trí schema, migration và biến môi trường `DATABASE_URL` của tiến trình. |
 | `apps/api/prisma/migrations/` | Lưu SQL theo phiên bản. Migration đầu tạo bảng InnoDB và thêm `CHECK` cho giá và tồn kho. |
 | `apps/api/src/generated/prisma/` | Client TypeScript do Prisma sinh từ schema. Thư mục này được Git, ESLint và Prettier bỏ qua. |

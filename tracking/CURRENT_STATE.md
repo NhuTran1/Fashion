@@ -1,6 +1,33 @@
 # CURRENT_STATE — snapshot ngắn cho AI
 
-**Updated:** 2026-12-03 (nhánh tích hợp `feat/mvp-a-integration`: hoàn thiện **AI Try-On Studio 2 cột (Light/Dark)** + **Admin Ghost Mannequin Studio** + **Google Colab T4 GPU Notebook (`CatVTON` + `rembg`)** giữ nguyên `TRYON_ENABLED=false` mặc định theo `AC-14`).
+**Cập nhật demo 2026-12-11 — REVIEW**
+
+- Thêm chat nổi cho khu vực cửa hàng. Trợ lý lọc loại sản phẩm, màu, chất liệu, giá và tồn trên catalog, hướng dẫn đổi trả từ đơn đã giao và mở đúng biến thể được gợi ý. Chưa có khóa Groq trong môi trường dev.
+- Web có bản đồ ghim điểm giao, khoảng cách đường chim bay, liên kết mở đường đi và lưu ghim vào snapshot đơn. Địa chỉ cũ vẫn dùng được. MySQL dev đã áp dụng migration `20261211000000_add_address_location`.
+- Chi tiết sản phẩm xem nhiều góc theo màu và thứ tự ảnh Admin tải lên. Catalog dev hiện có một ảnh mỗi sản phẩm. Thử đồ hiển thị trạng thái worker. Dev đang báo `worker_unreachable` ở cổng 8000.
+- 19 ca Node/NestJS và 100 ca tích hợp MySQL đạt. Chrome xác nhận chat nổi, đổi ảnh mặt trước/mặt sau, trạng thái thử đồ và lưu rồi tải lại điểm giao. Xem [hướng dẫn chạy và phạm vi còn mở](../docs/12-TRO-LY-VA-VAN-HANH-DEMO.md).
+
+**Bản demo mở rộng 2026-12-10 — REVIEW**
+
+- Trợ lý mua sắm nhận từ khóa và lọc catalog trước khi xếp hạng Groq. Có tra cứu catalog khi Groq chưa cấu hình. Thêm gợi ý theo tài khoản, bán chạy, gợi ý tên/SKU, lọc chất liệu/điểm và đối chiếu số đo.
+- Có mua lại trên tồn hiện tại, xóa địa chỉ, đổi trả theo dòng hàng và báo cáo COD demo có CSV. COD hiện có được giữ để demo.
+- Xem [hướng dẫn Groq và phạm vi còn mở](../docs/12-TRO-LY-VA-VAN-HANH-DEMO.md) và [hướng dẫn thanh toán sandbox](../docs/13-VNPAY-SANDBOX.md).
+
+**Cập nhật 2026-12-10 — REVIEW**
+
+- Admin có trạng thái hiển thị thực, bản nháp, lối xem sản phẩm công khai, chỉnh tên/danh mục/chất liệu/bảo quản/bảng số đo, tải ảnh kèm mô tả và chỉnh thứ tự. Catalog, xem nhanh và chi tiết chọn ảnh theo màu khi có nhãn tương ứng.
+- Customer lưu và bỏ yêu thích theo tài khoản, có thể chọn biến thể từ danh sách. Đã bổ sung migration tạo bảng wishlist và ba cột tùy chọn trên sản phẩm.
+- Xem cách chạy và ma trận chức năng tại [Hướng dẫn Web và catalog](../docs/11-WEB-CATALOG.md).
+
+**Cập nhật 2026-12-09 — REVIEW**
+
+- Catalog đã tìm theo tên, slug, mô tả và SKU đang bán. Khoảng giá và lọc tồn kho áp dụng trên cùng biến thể. Expo sử dụng API thật mặc định và chỉ hiển thị mã mẫu trong chế độ fixture.
+- Try-On chuyển sang FASHN VTON v1.5 self-hosted. API chỉ nhận ảnh khi worker sẵn sàng, xác thực chủ ảnh, giới hạn và xếp lượt, xác minh kết quả và dọn ảnh tạm. Phòng thử đồ có lối vào trên desktop và màn hình hẹp, giữ ảnh trong phiên, so sánh, tải JPG trên Web và xóa ảnh.
+- Kiểm tra gần nhất gồm 18 ca Node/NestJS, 96 ca trong 13 suite MySQL, 8 migration trên schema thử nghiệm, seed lặp hai lần, 5 ca FastAPI, bundle Web/Android/iOS và smoke Chromium 1366×900, 390×844 với API/MySQL thật.
+- Còn thiếu máy GPU CUDA và trọng số FASHN/DWPose để kiểm định inference thật, chất lượng và thời gian trên dữ liệu được phép sử dụng. Chờ kiểm tra trên thiết bị native thực. Chưa nghiệm thu tính năng AI.
+- Chi tiết tại [báo cáo kiểm tra](../docs/10-TRYON-AUDIT.md) và [hướng dẫn triển khai](../README.md).
+
+## Snapshot lịch sử 2026-12-03
 
 **Trạng thái `feat/mvp-a-integration` (IN_PROGRESS / REVIEW, đẩy lên nhánh riêng `origin/feat/mvp-a-integration` — giữ nguyên `main`, `feat/backend-mvp-a`, `feat/frontend-expo-mock`):**
 - **Tích hợp & hoàn thiện MVP A:**

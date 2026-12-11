@@ -3,6 +3,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
+import { readDeliveryPoint } from '../auth/me.service';
 import { ApiHttpException } from '../api-http.exception';
 import { Prisma } from '../generated/prisma/client';
 
@@ -22,7 +23,12 @@ export interface OrderSnapshotInput {
 }
 
 interface ValidatedOrderIntent {
-  address: { name: string; phone: string; addressText: string };
+  address: {
+    name: string;
+    phone: string;
+    addressText: string;
+    deliveryPoint?: { latitude: number; longitude: number };
+  };
   items: ReadonlyArray<{ variantId: bigint; quantity: number }>;
 }
 
@@ -41,7 +47,12 @@ export class OrderSnapshotService {
   ): Promise<ValidatedOrderIntent> {
     const address = await tx.address.findUnique({
       where: { id: input.addressId, userId: input.userId },
-      select: { name: true, phone: true, addressText: true },
+      select: {
+        name: true,
+        phone: true,
+        addressText: true,
+        deliveryPoint: true,
+      },
     });
     if (!address) throw new NotFoundException();
 
@@ -65,7 +76,12 @@ export class OrderSnapshotService {
       throw new ApiHttpException(409, 'CART_CHANGED', 'The cart has changed.');
     }
 
-    return { address, items: cartItems };
+    const { deliveryPoint, ...details } = address;
+    const point = readDeliveryPoint(deliveryPoint);
+    return {
+      address: { ...details, ...(point ? { deliveryPoint: point } : {}) },
+      items: cartItems,
+    };
   }
 
   /** Lấy giá catalog và ghi snapshot từ các dòng giỏ đã được xác minh. */

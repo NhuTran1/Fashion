@@ -455,3 +455,602 @@ test('removes the new file when inserting audit fails and rolls back metadata', 
     await ddl.end();
   }
 });
+
+test('admin saves a garment draft, uploads a color label, publishes it, and sees the stored image in the catalog', async () => {
+  const category = await expectStatus(
+    await request('/admin/categories', {
+      method: 'POST',
+      headers: admin.write,
+      json: {
+        name: 'Quần',
+        slug: 'catalog-publish-category',
+        status: 'ACTIVE',
+      },
+    }),
+    201,
+  );
+
+  const product = await expectStatus(
+    await request('/admin/products', {
+      method: 'POST',
+      headers: admin.write,
+      json: {
+        name: 'Quần ống suông',
+        slug: 'catalog-publish-pants',
+        categoryId: category.id,
+        description: 'Quần thử nghiệm',
+        material: 'Cotton',
+        careInstructions: 'Giặt lạnh và phơi ngang',
+        status: 'INACTIVE',
+      },
+    }),
+    201,
+  );
+  const publicPath = '/products/' + product.id;
+  const adminPath = '/admin/products/' + product.id;
+  await expectStatus(await request(publicPath), 404, 'NOT_FOUND');
+
+  await expectStatus(
+    await request(adminPath + '/variants', {
+      method: 'POST',
+      headers: admin.write,
+      json: {
+        sku: 'PUBLISH-PANTS-M-BLACK',
+        size: 'M',
+        color: 'Đen',
+        price: '280000.00',
+        status: 'ACTIVE',
+      },
+    }),
+    201,
+  );
+
+  const form = new FormData();
+  form.append('altText', 'Chính diện | Đen');
+  form.append('file', new Blob([png], { type: 'image/png' }), 'pants.png');
+  const image = await expectStatus(
+    await request(imagesPath(product.id) + '/upload', {
+      method: 'POST',
+      headers: admin.write,
+      form,
+    }),
+    201,
+  );
+  assert.equal(image.altText, 'Chính diện | Đen');
+  await expectImage(
+    await request(image.url, { headers: admin.read }),
+    'image/png',
+    png,
+  );
+  await expectStatus(
+    await request(publicUrl(product.id, image.id)),
+    404,
+    'NOT_FOUND',
+  );
+
+  await expectStatus(
+    await request(adminPath, {
+      method: 'PATCH',
+      headers: admin.write,
+      json: { status: 'ACTIVE', sizeGuide: 'M · Eo 72 cm, dài 96 cm' },
+    }),
+    200,
+  );
+  const detail = await expectStatus(await request(publicPath), 200);
+  const list = await expectStatus(
+    await request('/products?q=PUBLISH-PANTS-M-BLACK'),
+    200,
+  );
+  assert.equal(list.items[0].id, product.id);
+  assert.equal(detail.material, 'Cotton');
+  assert.equal(detail.careInstructions, 'Giặt lạnh và phơi ngang');
+  assert.equal(detail.sizeGuide, 'M · Eo 72 cm, dài 96 cm');
+  assert.deepEqual(detail.images, list.items[0].images);
+  assert.equal(detail.images[0].altText, 'Chính diện | Đen');
+  await expectImage(await request(detail.images[0].url), 'image/png', png);
+});
+
+test('wishlist is private, persists between login sessions and hides unpublished products', async () => {
+  const productPath = '/wishlist/' + publicProductId;
+  const guest = await request('/wishlist');
+  assert.equal(guest.status, 401);
+  assert.equal(
+    (await request('/wishlist', { headers: admin.read })).status,
+    403,
+  );
+  assert.equal(
+    (await request(productPath, { method: 'PUT', headers: customer.read }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (
+      await request('/wishlist/' + hiddenProductId, {
+        method: 'PUT',
+        headers: customer.write,
+      })
+    ).status,
+    404,
+  );
+
+  const saves = await Promise.all([
+    request(productPath, { method: 'PUT', headers: customer.write }),
+    request(productPath, { method: 'PUT', headers: customer.write }),
+  ]);
+  for (const response of saves)
+    assert.deepEqual(await expectStatus(response, 200), { saved: true });
+
+  const nextSession = await login('customer-m406@example.test');
+  assert.deepEqual(
+    await expectStatus(
+      await request(productPath, { headers: nextSession.read }),
+      200,
+    ),
+    { saved: true },
+  );
+  const page = await expectStatus(
+    await request('/wishlist?pageSize=1', { headers: nextSession.read }),
+    200,
+  );
+  assert.deepEqual(
+    page.items.map(({ id }) => id),
+    [publicProductId],
+  );
+  assert.equal(page.total, 1);
+
+  const otherEmail = 'another-shopper@example.test';
+  await expectStatus(
+    await request('/auth/register', {
+      method: 'POST',
+      json: { email: otherEmail, password },
+    }),
+    201,
+  );
+  const other = await login(otherEmail);
+  await expectStatus(
+    await request(productPath, { method: 'DELETE', headers: other.write }),
+    204,
+  );
+  assert.equal(
+    (
+      await expectStatus(
+        await request('/wishlist', { headers: other.read }),
+        200,
+      )
+    ).total,
+    0,
+  );
+  assert.equal(
+    (
+      await expectStatus(
+        await request('/wishlist', { headers: customer.read }),
+        200,
+      )
+    ).total,
+    1,
+  );
+
+  await expectStatus(
+    await request('/admin/products/' + publicProductId, {
+      method: 'PATCH',
+      headers: admin.write,
+      json: { status: 'INACTIVE' },
+    }),
+    200,
+  );
+  assert.equal(
+    (
+      await expectStatus(
+        await request('/wishlist', { headers: customer.read }),
+        200,
+      )
+    ).total,
+    0,
+  );
+  await expectStatus(
+    await request(productPath, {
+      method: 'DELETE',
+      headers: nextSession.write,
+    }),
+    204,
+  );
+  assert.deepEqual(
+    await expectStatus(
+      await request(productPath, { headers: customer.read }),
+      200,
+    ),
+    { saved: false },
+  );
+});
+
+test('shopping assistant and reports use current catalog, owned preferences, and delivered COD data', async () => {
+  const shopper = await db.user.findUniqueOrThrow({
+    where: { email: 'customer-m406@example.test' },
+  });
+  const makeProduct = async (slug, name, status, price) => {
+    const category = await db.category.create({
+      data: { name, slug, status: 'ACTIVE' },
+    });
+    return db.product.create({
+      data: {
+        name,
+        slug,
+        status,
+        description: 'Áo cotton công sở',
+        material: 'Cotton',
+        sizeGuide:
+          'M | Ngực 86–94 cm, Eo 70–78 cm\nL | Ngực 95–101 cm, Eo 79–86 cm',
+        categoryId: category.id,
+        variants: {
+          create: {
+            sku: slug,
+            status: 'ACTIVE',
+            size: 'M',
+            color: 'Đen',
+            price,
+            stockQuantity: 4,
+          },
+        },
+      },
+      include: { variants: true },
+    });
+  };
+  const popular = await makeProduct(
+    'shopping-popular',
+    'Áo cotton đen',
+    'ACTIVE',
+    '300000.00',
+  );
+  const favorite = await makeProduct(
+    'shopping-favorite',
+    'Áo linen đen',
+    'ACTIVE',
+    '485000.00',
+  );
+  await makeProduct(
+    'shopping-hidden',
+    'Áo cotton đen ẩn',
+    'INACTIVE',
+    '200000.00',
+  );
+
+  const shirt = await makeProduct(
+    'shopping-shirt',
+    'Áo sơ mi đen',
+    'ACTIVE',
+    '365000.00',
+  );
+
+  const previous = await db.order.create({
+    data: {
+      userId: shopper.id,
+      status: 'DELIVERED',
+      subtotal: '900000',
+      shippingFee: '0',
+      total: '900000',
+      addressSnapshot: {
+        name: 'Khách demo',
+        phone: '0900000000',
+        addressText: 'Địa chỉ thử nghiệm',
+      },
+      idempotencyKey: 'shopping-delivered-key',
+      requestFingerprint: 'a'.repeat(64),
+      items: {
+        create: {
+          variantId: popular.variants[0].id,
+          skuSnapshot: 'shopping-popular',
+          nameSnapshot: popular.name,
+          sizeSnapshot: 'M',
+          colorSnapshot: 'Đen',
+          unitPrice: '300000',
+          quantity: 3,
+          lineTotal: '900000',
+        },
+      },
+      payment: {
+        create: {
+          method: 'COD',
+          status: 'PAID',
+          idempotencyKey: 'shopping-delivered-key',
+        },
+      },
+    },
+  });
+
+  const suggestions = await expectStatus(
+    await request('/shopping/suggestions?q=shopping-pop'),
+    200,
+  );
+  assert.deepEqual(suggestions, [
+    { id: popular.id.toString(), name: popular.name },
+  ]);
+  const ranked = await expectStatus(
+    await request('/shopping/best-sellers'),
+    200,
+  );
+  assert.deepEqual(
+    ranked.map(({ id }) => id),
+    [popular.id.toString()],
+  );
+
+  await db.wishlistItem.create({
+    data: { productId: favorite.id, userId: shopper.id },
+  });
+  const personalized = await expectStatus(
+    await request('/shopping/for-you', { headers: customer.read }),
+    200,
+  );
+  assert.equal(personalized[0].id, favorite.id.toString());
+  assert.equal((await request('/shopping/for-you')).status, 401);
+
+  const chat = await expectStatus(
+    await request('/shopping/chat', {
+      method: 'POST',
+      headers: customer.write,
+      json: { message: 'Áo đen dưới 350 nghìn' },
+    }),
+    200,
+  );
+  assert.equal(chat.source, 'catalog');
+  assert.deepEqual(
+    chat.products.map(({ id }) => id),
+    [popular.id.toString()],
+  );
+  assert.equal(
+    (
+      await request('/shopping/chat', {
+        method: 'POST',
+        headers: customer.read,
+        json: { message: 'Áo cotton' },
+      })
+    ).status,
+    403,
+  );
+
+  for (const [message, expected] of [
+    ['Áo sơ mi đen dưới 400 nghìn', [shirt.id.toString()]],
+    ['Áo sơ mi đen dưới 350 nghìn', []],
+    ['Áo sơ mi trắng dưới 400 nghìn', []],
+  ]) {
+    const answer = await expectStatus(
+      await request('/shopping/chat', {
+        method: 'POST',
+        headers: customer.write,
+        json: { message },
+      }),
+      200,
+    );
+    assert.deepEqual(
+      answer.products.map(({ id }) => id),
+      expected,
+      message,
+    );
+  }
+  const returnAdvice = await expectStatus(
+    await request('/shopping/chat', {
+      method: 'POST',
+      headers: customer.write,
+      json: { message: 'Đổi size thế nào?' },
+    }),
+    200,
+  );
+  assert.match(returnAdvice.reply, /Đổi trả sau khi giao/);
+
+  const size = await expectStatus(
+    await request('/shopping/size', {
+      method: 'POST',
+      json: { productId: popular.id.toString(), waist: 75, chest: 92 },
+    }),
+    200,
+  );
+  assert.deepEqual(size, { sizes: ['M'], checked: ['eo', 'ngực'] });
+  const unavailable = await expectStatus(
+    await request('/shopping/size', {
+      method: 'POST',
+      json: { productId: popular.id.toString(), waist: 81, chest: 97 },
+    }),
+    200,
+  );
+  assert.deepEqual(unavailable.sizes, []);
+
+  const sales = await expectStatus(
+    await request('/admin/reports/sales', { headers: admin.read }),
+    200,
+  );
+  assert.equal(sales.orders, 1);
+  assert.equal(sales.delivered, 1);
+  assert.equal(sales.sales, '900000.00');
+  const productLine = await db.orderItem.findFirstOrThrow({
+    where: { orderId: previous.id },
+  });
+  const review = await db.review.create({
+    data: {
+      userId: shopper.id,
+      productId: popular.id,
+      orderItemId: productLine.id,
+      rating: 4,
+      content: 'Mẫu nhận được phù hợp',
+      status: 'VISIBLE',
+    },
+  });
+  const filtered = await expectStatus(
+    await request('/products?q=shopping-pop&material=Cotton&minRating=4'),
+    200,
+  );
+  assert.deepEqual(
+    filtered.items.map(({ id }) => id),
+    [popular.id.toString()],
+  );
+  assert.equal(
+    (
+      await expectStatus(
+        await request('/products?q=shopping-pop&minRating=5'),
+        200,
+      )
+    ).total,
+    0,
+  );
+  await db.review.update({
+    where: { id: review.id },
+    data: { status: 'HIDDEN' },
+  });
+  assert.equal(
+    (
+      await expectStatus(
+        await request('/products?q=shopping-pop&minRating=4'),
+        200,
+      )
+    ).total,
+    0,
+  );
+
+  const orderPath = '/orders/' + previous.id + '/reorder';
+  const another = await login('another-shopper@example.test');
+  await expectStatus(
+    await request(orderPath, { method: 'POST', headers: another.write }),
+    404,
+    'NOT_FOUND',
+  );
+  const reordered = await expectStatus(
+    await request(orderPath, { method: 'POST', headers: customer.write }),
+    200,
+  );
+  assert.equal(reordered.items[0].variantId, popular.variants[0].id.toString());
+  assert.equal(reordered.items[0].quantity, 3);
+  await expectStatus(
+    await request(orderPath, { method: 'POST', headers: customer.write }),
+    409,
+    'OUT_OF_STOCK',
+  );
+  assert.deepEqual(
+    await expectStatus(await request('/cart', { headers: customer.read }), 200),
+    reordered,
+  );
+  const returnPath = '/orders/' + previous.id + '/returns';
+  const requestBody = {
+    itemId: productLine.id.toString(),
+    kind: 'EXCHANGE',
+    reason: 'Đổi sang size L',
+  };
+  await expectStatus(
+    await request(returnPath, {
+      method: 'POST',
+      headers: another.write,
+      json: requestBody,
+    }),
+    404,
+    'NOT_FOUND',
+  );
+  const created = await expectStatus(
+    await request(returnPath, {
+      method: 'POST',
+      headers: customer.write,
+      json: requestBody,
+    }),
+    201,
+  );
+  assert.equal(created.status, 'REQUESTED');
+  assert.equal(
+    (
+      await request(returnPath, {
+        method: 'POST',
+        headers: customer.write,
+        json: requestBody,
+      })
+    ).status,
+    409,
+  );
+  const adminReturn = '/admin/returns/' + created.id;
+  assert.equal(
+    (
+      await request(adminReturn, {
+        method: 'PATCH',
+        headers: customer.write,
+        json: { status: 'APPROVED' },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await request(adminReturn, {
+        method: 'PATCH',
+        headers: admin.write,
+        json: { status: 'RECEIVED' },
+      })
+    ).status,
+    409,
+  );
+  await expectStatus(
+    await request(adminReturn, {
+      method: 'PATCH',
+      headers: admin.write,
+      json: { status: 'APPROVED' },
+    }),
+    200,
+  );
+  await expectStatus(
+    await request(adminReturn, {
+      method: 'PATCH',
+      headers: admin.write,
+      json: { status: 'RECEIVED' },
+    }),
+    200,
+  );
+  const owned = await expectStatus(
+    await request(returnPath, { headers: customer.read }),
+    200,
+  );
+  assert.equal(owned[0].status, 'RECEIVED');
+  const queue = await expectStatus(
+    await request('/admin/returns', { headers: admin.read }),
+    200,
+  );
+  assert.equal(queue.items[0].id, created.id);
+  assert.equal(
+    await db.adminAuditLog.count({
+      where: { targetType: 'RETURN_REQUEST', targetId: BigInt(created.id) },
+    }),
+    2,
+  );
+
+  assert.equal(
+    (await request('/admin/reports/sales', { headers: customer.read })).status,
+    403,
+  );
+});
+
+test('address removal is scoped to the active customer', async () => {
+  const ownerAddress = await expectStatus(
+    await request('/me/addresses', {
+      method: 'POST',
+      headers: customer.write,
+      json: {
+        name: 'Địa chỉ demo',
+        phone: '0900000000',
+        addressText: 'Địa chỉ thử nghiệm',
+        isDefault: true,
+      },
+    }),
+    201,
+  );
+  const another = await login('another-shopper@example.test');
+  const url = '/me/addresses/' + ownerAddress.id;
+  await expectStatus(
+    await request(url, { method: 'DELETE', headers: another.write }),
+    404,
+    'NOT_FOUND',
+  );
+  await expectStatus(
+    await request(url, { method: 'DELETE', headers: customer.write }),
+    204,
+  );
+  const found = await expectStatus(
+    await request('/me/addresses', { headers: customer.read }),
+    200,
+  );
+  assert.equal(
+    found.some(({ id }) => id === ownerAddress.id),
+    false,
+  );
+});
