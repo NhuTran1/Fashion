@@ -20,6 +20,19 @@ function normalize(text: string) {
 /** Nhận diện yêu cầu mua hàng hoặc mở các trang có sẵn trong cửa hàng. */
 export function shoppingIntent(message: string) {
   const text = normalize(message);
+  const address = /\bdia chi\b/.test(text);
+  const store = /\b(?:shop|cua hang|kho|diem gui)\b/.test(text);
+  if (address && /\bdon hang\b/.test(text)) return { type: 'navigate', destination: 'orders' } as const;
+  if (address && store) return { type: 'address', scope: 'store' } as const;
+  if (address) {
+    if (/\b(?:them|sua|doi|cap nhat|xoa)\b/.test(text)) {
+      return { type: 'navigate', destination: 'addresses' } as const;
+    }
+    return { type: 'address', scope: 'saved' } as const;
+  }
+  if (/\b(?:toi|minh) (?:dang )?o dau\b|\bvi tri (?:hien tai|cua toi|cua minh)\b/.test(text)) {
+    return { type: 'address', scope: 'location' } as const;
+  }
   const cartMatch = /^(?:(?:ban |hay |vui long |toi muon |toi can |minh muon |giup toi |giup minh )*)(?:them|bo|cho|dua)(?: giup (?:toi|minh))?(?: (.*?))? (?:vao|vo) gio(?: hang)?(?: |$)/.exec(text);
   const shortAdd = /^(?:them|bo|cho) ((?:mon|mau|san pham) (?:\d+|nay|do|dau|cuoi))$/.exec(text);
   if (cartMatch || shortAdd) return { type: 'add', reference: (cartMatch ?? shortAdd)?.[1] ?? '' } as const;

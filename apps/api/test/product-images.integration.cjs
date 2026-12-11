@@ -667,7 +667,7 @@ test('shopping assistant and reports use current catalog, owned preferences, and
   const shopper = await db.user.findUniqueOrThrow({
     where: { email: 'customer-m406@example.test' },
   });
-  const makeProduct = async (slug, name, status, price) => {
+  const makeProduct = async (slug, name, status, price, targetAudience) => {
     const category = await db.category.create({
       data: { name, slug, status: 'ACTIVE' },
     });
@@ -678,6 +678,7 @@ test('shopping assistant and reports use current catalog, owned preferences, and
         status,
         description: 'Áo cotton công sở',
         material: 'Cotton',
+        targetAudience,
         sizeGuide:
           'M | Ngực 86–94 cm, Eo 70–78 cm\nL | Ngực 95–101 cm, Eo 79–86 cm',
         categoryId: category.id,
@@ -835,6 +836,50 @@ test('shopping assistant and reports use current catalog, owned preferences, and
     200,
   );
   assert.match(returnAdvice.reply, /Đổi trả sau khi giao/);
+
+  const hoodie = await makeProduct(
+    'men-outing-hoodie',
+    'Áo hoodie nam',
+    'ACTIVE',
+    '400000',
+    'MEN',
+  );
+  const jeans = await makeProduct(
+    'unisex-outing-jeans',
+    'Quần jeans',
+    'ACTIVE',
+    '250000',
+    'UNISEX',
+  );
+  const skirt = await makeProduct(
+    'women-outing-skirt',
+    'Váy đi chơi',
+    'ACTIVE',
+    '150000',
+    'WOMEN',
+  );
+  const assistantCustomer = await login('another-shopper@example.test');
+  for (const [message, expected] of [
+    ['Gợi ý đồ đi chơi cho nam', [hoodie.id, jeans.id]],
+    ['Gợi ý đồ đi chơi cho nam dưới 1 triệu', [hoodie.id, jeans.id]],
+    ['Tìm váy cho nam', []],
+    ['Tìm váy cho nữ', [skirt.id]],
+    ['Gợi ý đồ đi chơi cho nam dưới 200k', []],
+  ]) {
+    const answer = await expectStatus(
+      await request('/shopping/chat', {
+        method: 'POST',
+        headers: assistantCustomer.write,
+        json: { message },
+      }),
+      200,
+    );
+    assert.deepEqual(
+      answer.products.map(({ id }) => id),
+      expected.map(String),
+      message,
+    );
+  }
 
   const size = await expectStatus(
     await request('/shopping/size', {

@@ -5,11 +5,26 @@ import { colors, radius, spacing } from '../theme/tokens';
 import type { ProductImage } from '../types/api';
 import { EditorialButton, GarmentArtwork } from './UiPrimitives';
 
-/** Xem ảnh theo một vòng chụp thật, cập nhật góc trong lúc người dùng kéo. */
-export function ProductSpinViewer({ frames, onClose }: {
-  frames: Array<{ angle: number; image: ProductImage }>;
+type SpinFrame = { angle: number; image: Pick<ProductImage, 'url' | 'altText'> };
+const sampleFrames: SpinFrame[] = Array.from({ length: 12 }, (_, index) => {
+  const angle = index * 30;
+  return {
+    angle,
+    image: {
+      url: `asset://spin-demo/${String(angle).padStart(3, '0')}.jpg`,
+      altText: `Áo khoác denim mẫu tại góc ${angle}°`,
+    },
+  };
+});
+
+/** Xoay ảnh theo màu đang chọn hoặc dùng áo mẫu khi sản phẩm chưa có đủ góc. */
+export function ProductSpinViewer({ frames: productFrames, color, onClose }: {
+  frames: SpinFrame[];
+  color: string;
   onClose: () => void;
 }) {
+  const isSample = productFrames.length === 0;
+  const frames = isSample ? sampleFrames : productFrames;
   const [index, setIndex] = useState(0);
   const lastStep = useRef(0);
   const warmed = useRef(new Set<string>());
@@ -49,9 +64,14 @@ export function ProductSpinViewer({ frames, onClose }: {
       <View style={styles.backdrop}>
         <View style={styles.panel}>
           <View style={styles.toolbar}>
-            <Text style={styles.heading}>Xem sản phẩm 360°</Text>
+            <Text style={styles.heading}>{isSample ? 'Mẫu minh họa 360°' : 'Xem sản phẩm 360°'}</Text>
             <EditorialButton label="Đóng 360°" compact variant="ghost" onPress={onClose} />
           </View>
+          {isSample ? (
+            <Text style={styles.availability}>
+              {color ? `Màu ${color} chưa có bộ ảnh 360°.` : 'Sản phẩm chưa có bộ ảnh 360°.'} Bạn đang xem áo khoác denim mẫu.
+            </Text>
+          ) : null}
           <View {...drag.panHandlers} accessibilityLabel="Kéo để xoay sản phẩm" style={dragStyle}>
             <View pointerEvents="none">
               <GarmentArtwork uri={frame.image.url} altText={frame.image.altText}
@@ -87,5 +107,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg, padding: spacing.sm, gap: spacing.xs },
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
   heading: { color: colors.ink, fontWeight: '700', fontSize: 18 },
+  availability: { color: colors.muted, paddingVertical: spacing.xs },
   caption: { color: colors.muted, textAlign: 'center' },
 });

@@ -1,5 +1,16 @@
 # CURRENT_STATE — snapshot ngắn cho AI
 
+**Mở rộng catalog và chat địa chỉ — REVIEW**
+
+- Đã nhập 20 sản phẩm mới với 60 ảnh JPG, 60 SKU và tồn mẫu vào MySQL dev. Dữ liệu có trước được giữ. Tài sản và script nhập lại ở [samples/catalog-demo](../samples/catalog-demo/README.md).
+- Chat nhận diện câu hỏi địa chỉ đã lưu, vị trí hiện tại và điểm gửi của cửa hàng. Địa chỉ riêng tư chỉ đọc qua API sổ địa chỉ của phiên Customer. Đã xác minh truy vấn tư vấn sơ mi gọi Groq thật và trả một kết quả trong catalog đang bán.
+
+**Rà soát trải nghiệm cửa hàng — REVIEW**
+
+- Chat lọc đối tượng mặc theo dữ liệu Admin, giữ giới hạn màu/giá/tồn tại server và ghép áo với quần khi có cặp đi chơi vừa ngân sách. Đã gắn Unisex cho ba mẫu Demo 360° và áp dụng migration `20261211010000_add_product_audience` trên MySQL dev.
+- Admin Web tách 12 ảnh từ clip quay một vòng và xem trước mặt trước/mặt sau trước khi tải lên. Khi thử lại, giữ các góc đã tải. Khách có thể xem ảnh ngay trong trang chi tiết.
+- Trang chủ dùng ảnh sản phẩm và nút xem catalog/hỏi phối đồ. Tìm kiếm từ thanh đầu trang xóa bộ lọc cũ. Mua nhanh hiện bộ chọn khi có nhiều biến thể. Đã xác minh trên Chrome desktop và màn hình hẹp, cùng luồng từ clip tới sản phẩm. Xem [cách thử](../docs/12-TRO-LY-VA-VAN-HANH-DEMO.md).
+
 **Ghép nhánh thử đồ và xem sản phẩm 360° — REVIEW**
 
 - Đã rà `origin/feature/AI` tại `9da7942`. Ghép xem áo mẫu qua camera và phần chụp ảnh xác nhận gửi từ Web. Luồng sinh ảnh tiếp tục dùng worker FastAPI/FASHN đã tích hợp. Gateway Colab/ngrok thử nghiệm và cấu hình phụ thuộc tệp Drive riêng được giữ trên nhánh nguồn.

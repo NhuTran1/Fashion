@@ -78,6 +78,7 @@ export function CatalogScreen({
   const [suggestions, setSuggestions] = useState<Array<{ id: EntityId; name: string }>>([]);
   const [recommended, setRecommended] = useState<Product[]>([]);
   const [bestSellers, setBestSellers] = useState<Product[]>([]);
+  const featured = allActiveProducts.find((item) => item.images.length);
   const [appliedQ, setAppliedQ] = useState<string>('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<EntityId | undefined>(undefined);
   const [selectedSize, setSelectedSize] = useState<string | undefined>(undefined);
@@ -113,6 +114,16 @@ export function CatalogScreen({
     if (externalSearch) {
       setSearchInput(externalSearch.q);
       setAppliedQ(externalSearch.q);
+      setSelectedCategoryId(undefined);
+      setSelectedSize(undefined);
+      setSelectedColor(undefined);
+      setPriceInput({ min: '', max: '' });
+      setPriceRange({ min: '', max: '' });
+      setPriceError(false);
+      setMaterialInput('');
+      setMaterial('');
+      setMinRating(undefined);
+      setInStock(false);
     }
   }, [externalSearch]);
 
@@ -249,19 +260,22 @@ export function CatalogScreen({
     setSort('NEWEST');
   };
 
-  /** Add first in-stock variant matching optional preferredColor directly to Customer cart. */
+  /** Mở chọn size/màu nếu khách còn nhiều biến thể khả dụng. */
   const handleQuickAddToCart = async (product: Product, preferredColor?: string) => {
-    const colorMatch = preferredColor
-      ? product.variants.find(
-          (v) => v.status === 'ACTIVE' && v.color === preferredColor && v.stockQuantity > 0,
-        )
-      : undefined;
-    const firstAvailable =
-      colorMatch ?? product.variants.find((v) => v.status === 'ACTIVE' && v.stockQuantity > 0);
-    if (!firstAvailable) {
+    if (quickAddBusyId) return;
+    const choices = product.variants.filter((variant) =>
+      variant.status === 'ACTIVE' && variant.stockQuantity > 0 &&
+      (!preferredColor || variant.color === preferredColor),
+    );
+    if (!choices.length) {
       navigate({ name: 'product', productId: product.id, initialColor: preferredColor });
       return;
     }
+    if (choices.length > 1) {
+      setQuickViewState({ product, color: preferredColor });
+      return;
+    }
+    const firstAvailable = choices[0];
     if (!user) {
       showToast('info', 'Vui lòng đăng nhập Customer để thêm sản phẩm vào giỏ hàng.');
       navigate({ name: 'auth', mode: 'login' });
@@ -632,27 +646,21 @@ export function CatalogScreen({
                 <View style={styles.mintCircleBg} />
                 <View style={styles.mintHeroCopy}>
                   <Text style={[styles.mintHeroTitle, isCompact && styles.mintHeroTitleMobile]}>
-                    Thời Trang Tự Nhiên{'\n'}Chuẩn Phom Hàng Ngày
+                    Mặc đẹp mỗi ngày
                   </Text>
                   <Text
                     style={[styles.mintHeroSubtitle, isCompact && styles.mintHeroSubtitleMobile]}
                   >
-                    Khám phá sản phẩm mới và xem thử trang phục trên ảnh của bạn.
+                    Tìm trang phục theo dịp, xem từng góc và chọn size phù hợp.
                   </Text>
                   <View style={styles.heroActions}>
                     <EditorialButton
-                      label="ĐẶT NGAY"
+                      label="Xem sản phẩm"
                       compact={isCompact}
                       onPress={() => navigate({ name: 'catalog', view: 'products' })}
                     />
-                    <EditorialButton
-                      label="Mở phòng thử đồ AI"
-                      variant="secondary"
-                      compact={isCompact}
-                      onPress={() => navigate({ name: 'tryon' })}
-                    />
-                    {isCompact && !fashionApi.isMockMode() ? <EditorialButton label="Trợ lý mua sắm"
-                      variant="ghost" compact onPress={onOpenChat} /> : null}
+                    {!fashionApi.isMockMode() ? <EditorialButton label="Hỏi trợ lý phối đồ"
+                      variant="secondary" compact={isCompact} onPress={onOpenChat} /> : null}
                   </View>
                 </View>
 
@@ -660,8 +668,8 @@ export function CatalogScreen({
                   <FloatingAmbient style={styles.mintHeroVisual}>
                     <View style={shadows.lifted}>
                       <GarmentArtwork
-                        uri="garment://%231E3A5F/coat/S%E1%BB%9EI%20Lookbook"
-                        altText="Bộ sưu tập Sợi Fashion"
+                        uri={featured?.images[0]?.url ?? "asset://products/so-mi-linen.jpg"}
+                        altText={featured?.name ?? "Áo sơ mi linen"}
                         height={215}
                       />
                     </View>
@@ -763,8 +771,8 @@ export function CatalogScreen({
         {fashionApi.isMockMode() ? <VoucherStrip /> : null}
 
         {viewMode === 'home' && activeFilterCount === 0 ? [
-          { title: 'Gợi ý cho bạn', items: recommended },
-          { title: 'Bán chạy', items: bestSellers },
+          { title: 'Gợi ý cho bạn', items: recommended.filter((item) => !bestSellers.some(({ id }) => id === item.id)).slice(0, 4) },
+          { title: 'Bán chạy', items: bestSellers.slice(0, 4) },
         ].filter(({ items }) => items.length > 0).map(({ title, items }) => (
           <View key={title} style={{ gap: spacing.sm, paddingVertical: spacing.md }}>
             <Text style={styles.sectionHeading}>{title}</Text>
@@ -889,7 +897,7 @@ export function CatalogScreen({
           <View style={styles.toolbarTop}>
             <View style={styles.toolbarMeta}>
               <Text style={[styles.allProductsTitle, isCompact && styles.allProductsTitleMobile]}>
-                Gợi ý hôm nay
+                {appliedQ ? `Kết quả cho “${appliedQ}”` : 'Tất cả sản phẩm'}
               </Text>
               <Text style={styles.resultCount}>
                 {loading ? 'Đang tải...' : `${total} sản phẩm`}

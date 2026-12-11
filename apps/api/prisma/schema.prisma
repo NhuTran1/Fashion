@@ -69,6 +69,12 @@ model Category {
   @@map("categories")
 }
 
+enum ProductAudience {
+  MEN
+  WOMEN
+  UNISEX
+}
+
 model Product {
   id          BigInt           @id @default(autoincrement()) @db.UnsignedBigInt
   categoryId  BigInt           @map("category_id") @db.UnsignedBigInt
@@ -76,6 +82,7 @@ model Product {
   slug        String           @unique @db.VarChar(191)
   description String           @db.Text
   material String? @db.VarChar(191)
+  targetAudience ProductAudience? @map("target_audience")
   careInstructions String? @map("care_instructions") @db.VarChar(1000)
   sizeGuide String? @map("size_guide") @db.VarChar(2000)
   status      String           @db.VarChar(24)

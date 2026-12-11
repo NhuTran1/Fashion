@@ -11,7 +11,7 @@ GROQ_MODEL=openai/gpt-oss-20b
 
 Khởi động lại NestJS sau khi lưu `.env`. Giữ khóa ngoài Git và cấu hình Expo. Model có thể đổi qua `GROQ_MODEL` theo quyền của dự án Groq. [Danh sách model Groq](https://console.groq.com/docs/models)
 
-Trợ lý nhận một câu hỏi đầy đủ mỗi lượt tư vấn. Sau khi thấy danh sách, gõ `Thêm món 1 vào giỏ` hoặc bấm **Chọn để thêm giỏ**, chọn màu và size rồi xác nhận thêm một món. Các yêu cầu như `Mở giỏ hàng`, `Đi thanh toán`, `Xem đơn hàng` và `Mở phòng thử đồ` hiện nút đi đến trang tương ứng. Backend tách từ khóa mua sắm, kiểm tra danh mục công khai, lọc màu, ngân sách và tồn kho, rồi gửi từ khóa đã nhận diện và thẻ sản phẩm công khai cho Groq. Số đo, địa chỉ, nội dung thô của câu hỏi, tài khoản và đơn hàng không được đưa vào yêu cầu Groq. Model chỉ xếp hạng ID đã xác minh và chọn lời khuyên trong danh sách định sẵn. Backend lấy lại nội dung sản phẩm từ catalog. Khi thiếu khóa hoặc API lỗi, giao diện ghi **Tra cứu catalog**. Giới hạn là 6 lượt mỗi Customer và 80 lượt toàn API trong một cửa sổ 60 giây cho mỗi tiến trình.
+Trợ lý nhận một câu hỏi đầy đủ mỗi lượt tư vấn. Với câu như “gợi ý đồ đi chơi cho nam”, danh sách chỉ dùng món được gắn Nam hoặc Unisex. Admin gắn đối tượng trong **Sản phẩm → Đối tượng mặc**. Khi có cặp áo và quần phù hợp, trợ lý gợi ý cả hai và kiểm tra tổng giá nếu bạn nêu ngân sách. Sau khi thấy danh sách, gõ `Thêm món 1 vào giỏ` hoặc bấm **Chọn để thêm giỏ**, chọn màu và size rồi xác nhận thêm một món. Các yêu cầu như `Mở giỏ hàng`, `Đi thanh toán`, `Xem đơn hàng` và `Mở phòng thử đồ` hiện nút đi đến trang tương ứng. Backend tách từ khóa mua sắm, kiểm tra danh mục công khai, lọc màu, ngân sách và tồn kho, rồi gửi từ khóa đã nhận diện và thẻ sản phẩm công khai cho Groq. Số đo, địa chỉ, nội dung thô của câu hỏi, tài khoản và đơn hàng không được đưa vào yêu cầu Groq. Model chỉ xếp hạng ID đã xác minh và chọn lời khuyên trong danh sách định sẵn. Backend lấy lại nội dung sản phẩm từ catalog. Khi thiếu khóa hoặc API lỗi, giao diện ghi **Tra cứu catalog**. Giới hạn là 6 lượt mỗi Customer và 80 lượt toàn API trong một cửa sổ 60 giây cho mỗi tiến trình.
 
 ## Chạy và tự kiểm tra
 
@@ -38,7 +38,17 @@ STORE_LOCATION_LABEL=Kho SỞI
 
 ## Xem sản phẩm nhiều góc
 
-Trong Admin, tải ảnh thật mặt trước, mặt sau và các góc bên. Đặt mô tả dạng `Mặt trước | Đen`, `Mặt sau | Đen` với màu trùng tên biến thể. Xếp ảnh mặt trước lên đầu để trang sản phẩm và phòng thử dùng đúng mặt ảnh. Trong trang chi tiết, chọn màu rồi bấm **Góc tiếp theo**, lướt ngang hoặc bấm ảnh thu nhỏ. Có thể đổi góc trong màn hình phóng to. Để bật **Xem 360°**, tải 12 ảnh thật cho mỗi màu, chụp đều cách 30° từ 0° đến 330°. Đặt mô tả như `0° | Đen`, `30° | Đen`, …, `180° | Đen` cho mặt sau. Web sắp xếp ảnh theo số độ. Nút 360° hiện khi có ít nhất 8 góc riêng, có 0° và 180°, và khoảng cách giữa hai góc liên tiếp tối đa 60°. Sản phẩm có ít ảnh vẫn dùng bộ ảnh thường.
+Trong Admin, tải ảnh thật mặt trước, mặt sau và các góc bên. Đặt mô tả dạng `Mặt trước | Đen`, `Mặt sau | Đen` với màu trùng tên biến thể. Xếp ảnh mặt trước lên đầu để trang sản phẩm và phòng thử dùng đúng mặt ảnh. Trong trang chi tiết, chọn màu rồi bấm **Góc tiếp theo**, lướt ngang hoặc bấm ảnh thu nhỏ. Có thể đổi góc trong màn hình phóng to. Để bật **Xem 360°**, tải 12 ảnh thật cho mỗi màu, chụp đều cách 30° từ 0° đến 330°. Đặt mô tả như `0° | Đen`, `30° | Đen`, …, `180° | Đen` cho mặt sau. Web sắp xếp ảnh theo số độ. Nút **Xem 360°** nằm trên ảnh chính. Bộ ảnh thật dùng ít nhất 8 góc riêng, có 0° và 180°, và khoảng cách giữa hai góc liên tiếp tối đa 60°. Với màu chưa có đủ ảnh, trình xem ghi rõ đang dùng áo mẫu minh họa. Ảnh thường của sản phẩm vẫn hiển thị ở trang chi tiết.
+
+### Tạo 360° nhanh từ video
+
+Đặt điện thoại cố định và quay sản phẩm đúng một vòng, bắt đầu chính diện và xoay đều. Cắt clip còn 3–60 giây, dưới 80 MB. Trong **Quản trị → Sản phẩm → Tạo bộ ảnh 360° từ video**, chọn màu, chọn clip, xem trước mặt trước và mặt sau rồi xác nhận. Trình duyệt tách 12 ảnh JPG và tự đặt tên góc. Thử lại sau lỗi tải lên sẽ tiếp tục các góc còn thiếu. Clip được xử lý trên trình duyệt, chỉ ảnh JPG được gửi lên server.
+
+### Bộ sưu tập mẫu 360°
+
+Catalog dev có ba mẫu riêng với 24 góc cách nhau 15°, kết xuất ở 900 × 900 px từ các mô hình GLB CC0 của Mint. Mỗi mẫu ghi **Demo 360°** trong tên. Ảnh sản phẩm hiện tại giữ theo dữ liệu cửa hàng. Nút **Xem 360°** của màu chưa có đủ ảnh mở áo khoác denim để minh họa.
+
+Nguồn mô hình: [Blue Denim Jacket](https://mint.gg/free-3d-models/blue-denim-jacket), [Blue Jeans](https://mint.gg/free-3d-models/blue-jeans) và [Zip Up Hoodie](https://mint.gg/free-3d-models/zip-up-hoodie). Ảnh là kết xuất 3D. Công cụ kết xuất [Google model-viewer](https://modelviewer.dev/) dùng mô hình GLB với các góc camera cố định.
 
 ## Thử áo mẫu qua camera
 

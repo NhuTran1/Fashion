@@ -55,6 +55,10 @@ export class CreateProductDto extends CreateCategoryDto {
   @MaxLength(191)
   material?: string;
 
+  @ValidateIf((_input, value) => value !== undefined && value !== null)
+  @IsIn(['MEN', 'WOMEN', 'UNISEX'])
+  targetAudience?: 'MEN' | 'WOMEN' | 'UNISEX' | null;
+
   @ValidateIf((_input, value) => value !== undefined)
   @IsString()
   @MaxLength(1000)
@@ -79,6 +83,10 @@ export class UpdateProductDto extends UpdateCategoryDto {
   @IsString()
   @MaxLength(191)
   material?: string;
+
+  @ValidateIf((_input, value) => value !== undefined && value !== null)
+  @IsIn(['MEN', 'WOMEN', 'UNISEX'])
+  targetAudience?: 'MEN' | 'WOMEN' | 'UNISEX' | null;
 
   @ValidateIf((_input, value) => value !== undefined)
   @IsString()

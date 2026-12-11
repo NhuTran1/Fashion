@@ -11,7 +11,7 @@ import { resolveChatItems, shopDestinations, shoppingIntent } from '../../utils/
 import type { ShopDestination } from '../../utils/shopping-chat';
 import type { AppRoute } from '../../state/AppContext';
 
-const SAMPLE_QUESTIONS = ['Áo sơ mi trắng dưới 450 nghìn', 'Quần đen dưới 500 nghìn', 'Gợi ý phối đồ đi chơi'];
+const SAMPLE_QUESTIONS = ['Gợi ý đồ đi chơi cho nam', 'Gợi ý đồ công sở cho nữ', 'Áo sơ mi trắng dưới 450 nghìn'];
 
 type ThreadReply = Omit<ShopAssistantReply, 'source'> & {
   source?: ShopAssistantReply['source'];
@@ -44,7 +44,34 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
     try {
       const intent = shoppingIntent(text);
       let answer: ThreadReply;
-      if (intent.type === 'navigate') {
+      if (intent.type === 'address') {
+        if (intent.scope === 'location') {
+          answer = {
+            reply: 'Để xem vị trí hiện tại, mở Sổ địa chỉ, chọn bản đồ rồi bấm “Dùng vị trí của tôi”. Trình duyệt sẽ hỏi bạn trước khi lấy vị trí.',
+            products: [], destination: 'addresses',
+          };
+        } else if (intent.scope === 'store') {
+          const origin = await fashionApi.getStoreLocation();
+          answer = {
+            reply: origin.demo
+              ? 'Cửa hàng demo đang dùng một điểm gửi hàng ở TP.HCM để ước tính khoảng cách.'
+              : `Điểm gửi hàng của cửa hàng là ${origin.label}.`,
+            products: [],
+          };
+        } else {
+          const addresses = await fashionApi.listAddresses();
+          const defaults = addresses.filter(({ isDefault }) => isDefault);
+          const saved = addresses.length === 1 ? addresses[0] : defaults.length === 1 ? defaults[0] : undefined;
+          answer = {
+            reply: saved
+              ? `Địa chỉ giao hàng ${saved.isDefault ? 'mặc định' : 'đã lưu'} của bạn là ${saved.addressText}. Mở sổ địa chỉ để kiểm tra hoặc chỉnh sửa.`
+              : addresses.length
+                ? `Bạn có ${addresses.length} địa chỉ đã lưu. Mở sổ địa chỉ để xem và chọn địa chỉ muốn dùng.`
+                : 'Tài khoản của bạn chưa lưu địa chỉ giao hàng. Bạn có thể thêm địa chỉ trong sổ địa chỉ.',
+            products: [], destination: 'addresses',
+          };
+        }
+      } else if (intent.type === 'navigate') {
         answer = { reply: 'Bạn có thể mở trang ở đây.', products: [], destination: intent.destination };
       } else if (intent.type === 'add') {
         const recent = [...conversations].reverse().find(({ answer: turn }) =>

@@ -309,6 +309,10 @@ export function ProductDetailScreen({
         >
           {/* Left column: Image gallery */}
           <View style={[styles.galleryCol, isWide && { width: 440, maxWidth: '46%' }]}>
+            <View style={styles.spinEntry}>
+              <EditorialButton label="Xem 360°" variant="secondary" compact onPress={() => setShowSpin(true)} />
+              {!spinFrames.length ? <Text style={styles.spinHint}>Màu này chưa có đủ ảnh 360°</Text> : null}
+            </View>
             <View style={shadows.soft} {...swipe.panHandlers}>
               <GarmentArtwork
                 uri={activeImage?.url}
@@ -318,9 +322,6 @@ export function ProductDetailScreen({
               />
             </View>
             {angleControls}
-            {spinFrames.length ? (
-              <EditorialButton label="Xem 360°" variant="secondary" compact onPress={() => setShowSpin(true)} />
-            ) : null}
             {activeImage ? (
               <EditorialButton label="Phóng to ảnh" variant="ghost" compact onPress={() => setShowFullImage(true)} />
             ) : null}
@@ -620,8 +621,9 @@ export function ProductDetailScreen({
           </View>
         </View>
       ) : null}
-      {showSpin && spinFrames.length ? (
-        <ProductSpinViewer key={selectedColor} frames={spinFrames} onClose={() => setShowSpin(false)} />
+      {showSpin ? (
+        <ProductSpinViewer key={selectedColor} frames={spinFrames} color={selectedColor}
+          onClose={() => setShowSpin(false)} />
       ) : null}
       <Modal visible={showFullImage && Boolean(activeImage)} transparent animationType="fade"
         onRequestClose={() => setShowFullImage(false)}>
@@ -673,6 +675,8 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   galleryCol: { gap: spacing.md },
+  spinEntry: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
+  spinHint: { color: colors.muted, fontSize: 13, flexShrink: 1 },
   thumbRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   thumbBox: {
     width: 76,

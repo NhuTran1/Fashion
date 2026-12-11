@@ -162,12 +162,15 @@ export interface ProductImage {
   sortOrder: number;
 }
 
+export type ProductAudience = 'MEN' | 'WOMEN' | 'UNISEX';
+
 export interface ProductInput {
   categoryId: EntityId;
   name: string;
   slug: string;
   description: string;
   material?: string;
+  targetAudience?: ProductAudience | null;
   careInstructions?: string;
   sizeGuide?: string;
   status: CatalogStatus;
@@ -182,6 +185,7 @@ export interface Product {
   slug: string;
   description: string;
   material?: string;
+  targetAudience?: ProductAudience;
   careInstructions?: string;
   sizeGuide?: string;
   status: CatalogStatus;

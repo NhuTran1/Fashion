@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SpinVideoImport } from '../../components/SpinVideoImport';
 import { fashionApi } from '../../api/client';
 import {
   EditorialButton,
@@ -18,6 +19,7 @@ import {
   ExtractedGarmentResult,
   ExtractTargetMode,
   Product,
+  ProductAudience,
   UploadFileInput,
 } from '../../types/api';
 import { formatVnd } from '../../utils/format';
@@ -50,6 +52,7 @@ export function AdminCatalogPanel(): React.ReactElement {
   // Selected product inline description edit (available to Admin & Staff catalog.content.edit)
   const [editDesc, setEditDesc] = useState('');
   const [editMaterial, setEditMaterial] = useState('');
+  const [editAudience, setEditAudience] = useState<ProductAudience | null>(null);
   const [editCare, setEditCare] = useState('');
   const [editSizeGuide, setEditSizeGuide] = useState('');
   const [editName, setEditName] = useState('');
@@ -114,10 +117,11 @@ export function AdminCatalogPanel(): React.ReactElement {
     setEditCategory(selectedProduct?.categoryId ?? '');
     setEditDesc(selectedProduct?.description ?? '');
     setEditMaterial(selectedProduct?.material ?? '');
+    setEditAudience(selectedProduct?.targetAudience ?? null);
     setEditCare(selectedProduct?.careInstructions ?? '');
     setEditSizeGuide(selectedProduct?.sizeGuide ?? '');
     setImageEdit(undefined);
-  }, [selectedProduct?.id, selectedProduct?.name, selectedProduct?.categoryId, selectedProduct?.description, selectedProduct?.material, selectedProduct?.careInstructions, selectedProduct?.sizeGuide]);
+  }, [selectedProduct?.id, selectedProduct?.name, selectedProduct?.categoryId, selectedProduct?.description, selectedProduct?.material, selectedProduct?.targetAudience, selectedProduct?.careInstructions, selectedProduct?.sizeGuide]);
 
   /** Giải thích điều kiện hiển thị theo cùng quy tắc catalog công khai. */
   const hiddenReason = (product: Product): string | undefined => {
@@ -205,7 +209,7 @@ export function AdminCatalogPanel(): React.ReactElement {
         description: editDesc,
         ...(isAdmin ? {
           name: editName.trim(), categoryId: editCategory, material: editMaterial,
-          careInstructions: editCare, sizeGuide: editSizeGuide,
+          careInstructions: editCare, sizeGuide: editSizeGuide, targetAudience: editAudience,
         } : {}),
       });
       showToast('success', 'Đã cập nhật thông tin sản phẩm.');
@@ -603,7 +607,18 @@ export function AdminCatalogPanel(): React.ReactElement {
           <FieldInput label="Mô tả sản phẩm" value={editDesc} onChangeText={setEditDesc} multiline />
           {isAdmin ? (
             <>
-              <FieldInput label="Chất liệu" value={editMaterial} onChangeText={setEditMaterial} maxLength={191} />
+              <Text style={styles.mutedText}>Đối tượng mặc</Text>
+              <View style={styles.rowWrap}>
+                {([[null, 'Chưa phân loại'], ['MEN', 'Nam'], ['WOMEN', 'Nữ'], ['UNISEX', 'Unisex']] as const).map(([value, label]) => (
+                  <Pressable key={label} accessibilityRole="button" accessibilityLabel={label}
+                    accessibilityState={{ selected: editAudience === value }}
+                    onPress={() => setEditAudience(value)}
+                    style={[styles.miniChip, editAudience === value && styles.miniChipActive]}>
+                    <Text style={styles.miniChipText}>{label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <FieldInput label="Chất liệu"  value={editMaterial} onChangeText={setEditMaterial} maxLength={191} />
               <FieldInput label="Hướng dẫn bảo quản" value={editCare} onChangeText={setEditCare} multiline maxLength={1000} />
               <FieldInput label="Bảng số đo theo size" value={editSizeGuide} onChangeText={setEditSizeGuide}
                 placeholder="Mỗi dòng ghi một size và số đo thực tế bằng cm" multiline maxLength={2000} />
@@ -783,6 +798,14 @@ export function AdminCatalogPanel(): React.ReactElement {
           </View>
 
           <View style={styles.divider} />
+          {Platform.OS === 'web' && !fashionApi.isMockMode() ? (
+            <SpinVideoImport key={selectedProduct.id} product={selectedProduct} onUpdated={async () => {
+              const savedImages = await fashionApi.listAdminImages(selectedProduct.id);
+              setProducts((current) => current.map((item) => item.id === selectedProduct.id
+                ? { ...item, images: savedImages }
+                : item));
+            }} />
+          ) : null}
           {/* Ghost Mannequin Garment Extraction Studio (Part 2) */}
           <View style={styles.inlineForm}>
             <Text style={styles.subTitle}>Tách Trang Phục Ghost Mannequin (AI Studio)</Text>
