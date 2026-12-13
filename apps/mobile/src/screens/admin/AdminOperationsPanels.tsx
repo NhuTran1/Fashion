@@ -1,3 +1,5 @@
+import { DemoOfferEditor } from './DemoOfferEditor';
+import { AdminProductControls, AdminProductPagination, AdminProductThumbnail } from './AdminProductControls';
 import { DeliveryPointButton } from '../../components/DeliveryPointButton';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -14,6 +16,7 @@ import { useApp } from '../../state/AppContext';
 import { colors, radius, shadows, spacing, typography } from '../../theme/tokens';
 import {
   AdminAuditLog,
+  AdminProductFilters,
   AdminReview,
   EntityId,
   InventoryMovementHistory,
@@ -35,11 +38,16 @@ const ORDER_STEPS: OrderStatus[] = ['PENDING', 'CONFIRMED', 'PACKING', 'SHIPPING
 
 /** Admin/Staff inventory panel supporting adjustInventory and listInventoryAdjustments (M1-10). */
 export function AdminInventoryPanel(): React.ReactElement {
-  const { handleApiError, showToast } = useApp();
+  const { user, handleApiError, showToast } = useApp();
 
+  const [filters, setFilters] = useState<AdminProductFilters>({});
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const pageSize = 12;
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedVariant, setSelectedVariant] = useState<{
     productName: string;
+    productId: EntityId;
     variant: Variant;
   } | null>(null);
   const selectedVariantIdRef = useRef<EntityId | null>(null);
@@ -59,40 +67,39 @@ export function AdminInventoryPanel(): React.ReactElement {
     setLoading(true);
     setLoadError(null);
     try {
-      const page = await fashionApi.listAdminProducts(1, 50);
-      setProducts(page.items);
-      const currentId = selectedVariantIdRef.current;
-      if (currentId) {
-        for (const p of page.items) {
-          const found = p.variants.find((v) => v.id === currentId);
-          if (found) {
-            setSelectedVariant({ productName: p.name, variant: found });
-            break;
-          }
-        }
-      } else if (page.items[0]?.variants[0]) {
-        selectedVariantIdRef.current = page.items[0].variants[0].id;
-        setSelectedVariant({ productName: page.items[0].name, variant: page.items[0].variants[0] });
+      const result = await fashionApi.listAdminProducts(page, pageSize, filters);
+      setTotal(result.total);
+      if (page > 1 && !result.items.length) {
+        setPage(Math.max(1, Math.ceil(result.total / pageSize)));
+        return;
       }
+      setProducts(result.items);
+      const entries = result.items.flatMap((product) =>
+        product.variants.map((variant) => ({ productName: product.name, productId: product.id, variant })),
+      );
+      const next = entries.find(({ variant }) => variant.id === selectedVariantIdRef.current) ?? entries[0] ?? null;
+      selectedVariantIdRef.current = next?.variant.id ?? null;
+      setSelectedVariant(next);
     } catch (err) {
       setLoadError(handleApiError(err, 'Không thể tải danh sách biến thể.'));
     } finally {
       setLoading(false);
     }
-  }, [handleApiError]);
+  }, [filters, handleApiError, page]);
 
   /** Load movement audit history for the selected variant ID. */
   const loadHistory = useCallback(
     async (variantId: EntityId) => {
       setHistoryLoading(true);
+      setHistory([]);
       setHistoryError(null);
       try {
         const res = await fashionApi.listInventoryAdjustments(variantId, 1, 20);
-        setHistory(res.items);
+        if (selectedVariantIdRef.current === variantId) setHistory(res.items);
       } catch (err) {
-        setHistoryError(handleApiError(err, 'Không thể tải lịch sử biến động tồn.'));
+        if (selectedVariantIdRef.current === variantId) setHistoryError(handleApiError(err, 'Không thể tải lịch sử biến động tồn.'));
       } finally {
-        setHistoryLoading(false);
+        if (selectedVariantIdRef.current === variantId) setHistoryLoading(false);
       }
     },
     [handleApiError],
@@ -112,8 +119,8 @@ export function AdminInventoryPanel(): React.ReactElement {
   const handleAdjust = async () => {
     if (!selectedVariant) return;
     setMutateError(null);
-    const delta = Number.parseInt(deltaStr.trim(), 10);
-    if (!Number.isInteger(delta) || delta === 0 || !reason.trim()) {
+    const delta = /^[+-]?\d+$/.test(deltaStr.trim()) ? Number(deltaStr) : NaN;
+    if (!Number.isSafeInteger(delta) || delta === 0 || !reason.trim()) {
       setMutateError('Cần nhập số nguyên khác 0 và lý do điều chỉnh.');
       return;
     }
@@ -126,7 +133,6 @@ export function AdminInventoryPanel(): React.ReactElement {
       setReason('');
       showToast('success', `Đã cập nhật tồn ${selectedVariant.variant.sku}: còn ${mv.stockQuantity}`);
       await loadVariants();
-      await loadHistory(selectedVariant.variant.id);
     } catch (err) {
       setMutateError(handleApiError(err, 'Không thể điều chỉnh tồn kho.'));
       await loadVariants();
@@ -151,7 +157,10 @@ export function AdminInventoryPanel(): React.ReactElement {
   return (
     <View style={styles.stack}>
       <View style={[styles.panel, shadows.card]}>
-        <Text style={styles.panelTitle}>Chọn biến thể SKU</Text>
+        <Text style={styles.panelTitle}>Tồn kho theo SKU</Text>
+        <AdminProductControls inventory filters={filters} onChange={(next) => { setFilters(next); setPage(1); }} />
+        <AdminProductPagination page={page} pageSize={pageSize} total={total} onChange={setPage} />
+        {!products.some((product) => product.variants.length) ? <Text style={styles.mutedText}>Không có SKU khớp bộ lọc.</Text> : null}
         <View style={styles.listStack}>
           {products.map((p) =>
             p.variants.map((v) => {
@@ -161,12 +170,13 @@ export function AdminInventoryPanel(): React.ReactElement {
                   key={v.id}
                   onPress={() => {
                     selectedVariantIdRef.current = v.id;
-                    setSelectedVariant({ productName: p.name, variant: v });
+                    setSelectedVariant({ productName: p.name, productId: p.id, variant: v });
                     setMutateError(null);
                   }}
                   style={[styles.rowCard, active && styles.rowCardActive]}
                 >
                   <View style={styles.rowInner}>
+                    <AdminProductThumbnail name={p.name} url={p.images[0]?.url} size={48} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.boldText}>
                         {v.sku} · {p.name}
@@ -177,7 +187,7 @@ export function AdminInventoryPanel(): React.ReactElement {
                     </View>
                     <StatusBadge
                       label={`Tồn: ${v.stockQuantity}`}
-                      tone={v.stockQuantity > 0 ? 'success' : 'danger'}
+                      tone={v.stockQuantity === 0 ? 'danger' : v.stockQuantity <= 5 ? 'warning' : 'success'}
                     />
                   </View>
                 </InteractiveCard>
@@ -212,6 +222,8 @@ export function AdminInventoryPanel(): React.ReactElement {
             onPress={() => void handleAdjust()}
           />
 
+          {user?.role === 'ADMIN' ? <DemoOfferEditor key={selectedVariant.variant.sku}
+            productId={selectedVariant.productId} variant={selectedVariant.variant} /> : null}
           <View style={styles.divider} />
           <Text style={styles.subTitle}>Lịch sử biến động tồn</Text>
           {historyLoading ? (

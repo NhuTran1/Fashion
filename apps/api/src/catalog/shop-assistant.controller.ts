@@ -26,6 +26,8 @@ import { ShopAssistantService } from './shop-assistant.service';
 export class ShopAssistantController {
   private quota = { until: 0, total: 0, byCustomer: new Map<bigint, number>() };
 
+  private guestQuota = { until: 0, total: 0, byIp: new Map<string, number>() };
+
   constructor(
     private readonly auth: AuthService,
     private readonly catalog: CatalogService,
@@ -35,7 +37,7 @@ export class ShopAssistantController {
   /** Gợi ý cụm tìm theo tên hoặc SKU đang hiển thị. */
   @Get('suggestions')
   suggestions(@Query() { q }: ShopSearchQuery) {
-    return this.assistant.search(q ?? '');
+    return this.catalog.suggestions(q ?? '');
   }
 
   /** Liệt kê hàng còn tồn đã có giao dịch giao thành công. */
@@ -59,7 +61,7 @@ export class ShopAssistantController {
   @Header('Cache-Control', 'no-store')
   async chat(
     @Req() request: IncomingMessage,
-    @Body() { message }: ShopChatDto,
+    @Body() { message, context }: ShopChatDto,
   ) {
     requireJson(request);
     const userId = await this.customerId(request, 'write');
@@ -74,7 +76,31 @@ export class ShopAssistantController {
       );
     this.quota.byCustomer.set(userId, used + 1);
     this.quota.total++;
-    return this.assistant.chat(message);
+    return this.assistant.chat(message, context);
+  }
+
+  /** Cho khách lướt catalog trong chat với hạn mức riêng và không gọi Groq. */
+  @Post('catalog-chat')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  catalogChat(
+    @Req() request: IncomingMessage,
+    @Body() { message, context }: ShopChatDto,
+  ) {
+    requireJson(request);
+    const now = Date.now();
+    if (this.guestQuota.until <= now)
+      this.guestQuota = { until: now + 60_000, total: 0, byIp: new Map() };
+    const ip = request.socket.remoteAddress ?? 'unknown';
+    const used = this.guestQuota.byIp.get(ip) ?? 0;
+    if (used >= 12 || this.guestQuota.total >= 80)
+      throw new HttpException(
+        'Trợ lý đang bận. Bạn có thể tìm trực tiếp trong danh mục.',
+        429,
+      );
+    this.guestQuota.byIp.set(ip, used + 1);
+    this.guestQuota.total++;
+    return this.assistant.chat(message, context, false);
   }
 
   /** So khớp số đo với bảng size của sản phẩm, không ghi hoặc chuyển tiếp số đo. */

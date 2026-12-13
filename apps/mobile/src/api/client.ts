@@ -404,6 +404,7 @@ export const fashionApi = {
     if (params.pageSize) qs.set('pageSize', String(params.pageSize));
     if (params.q) qs.set('q', params.q);
     if (params.categoryId) qs.set('categoryId', params.categoryId);
+    if (params.audience) qs.set('audience', params.audience);
     if (params.size) qs.set('size', params.size);
     if (params.color) qs.set('color', params.color);
     if (params.minPrice) qs.set('minPrice', params.minPrice);
@@ -416,9 +417,14 @@ export const fashionApi = {
     return (await httpRequest<Paginated<Product>>(`/products${suffix}`)).data;
   },
 
-  /** Đọc doanh số demo đã giao trong 30 ngày cho phiên Admin. */
-  async getSalesReport(): Promise<import('../types/api').SalesReport> {
-    return (await httpRequest<import('../types/api').SalesReport>('/admin/reports/sales')).data;
+  /** Lấy các lựa chọn và số lượng theo danh mục đang hiển thị công khai. */
+  async getCatalogFacets(): Promise<import('../types/api').CatalogFacets> {
+    return (await httpRequest<import('../types/api').CatalogFacets>('/products/facets')).data;
+  },
+
+  /** Đọc số liệu demo và tồn kho cho phiên Admin. */
+  async getSalesReport(days: 7 | 30 | 90 = 30): Promise<import('../types/api').SalesReport> {
+    return (await httpRequest<import('../types/api').SalesReport>( '/admin/reports/sales?days=' + days)).data;
   },
 
   /** Tìm các sản phẩm gần đúng để hiện gợi ý khi nhập. */
@@ -432,9 +438,9 @@ export const fashionApi = {
   },
 
   /** Tư vấn thông qua NestJS để khóa Groq nằm trên máy chủ. */
-  async askShoppingAssistant(message: string): Promise<import('../types/api').ShopAssistantReply> {
-    return (await httpRequest<import('../types/api').ShopAssistantReply>('/shopping/chat', {
-      method: 'POST', body: { message }, includeCsrf: true,
+  async askShoppingAssistant(message: string, context?: string, guest = false): Promise<import('../types/api').ShopAssistantReply> {
+    return (await httpRequest<import('../types/api').ShopAssistantReply>(guest ? '/shopping/catalog-chat' : '/shopping/chat', {
+      method: 'POST', body: { message, context }, includeCsrf: !guest,
     })).data;
   },
 
@@ -694,13 +700,13 @@ export const fashionApi = {
   },
 
   /** Admin list all products (operationId: listAdminProducts). */
-  async listAdminProducts(page = 1, pageSize = 20): Promise<Paginated<Product>> {
+  async listAdminProducts(page = 1, pageSize = 20, filters: import('../types/api').AdminProductFilters = {}): Promise<Paginated<Product>> {
     if (USE_MOCK) {
-      return mockServer.listAdminProducts(await sessionStore.getToken(), page, pageSize);
+      return mockServer.listAdminProducts(await sessionStore.getToken(), page, pageSize, filters);
     }
-    return (
-      await httpRequest<Paginated<Product>>(`/admin/products?page=${page}&pageSize=${pageSize}`)
-    ).data;
+    const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+    Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+    return (await httpRequest<Paginated<Product>>('/admin/products?' + params)).data;
   },
 
   /** Admin create product (operationId: createAdminProduct). */
@@ -1197,8 +1203,8 @@ export const fashionApi = {
     });
   },
 
-  /** Fetch authenticated owner-only Try-On PNG variant cleanly for Web/Native Image. */
-  async loadAuthorizedImageUri(relativeOrFullUrl: string): Promise<string> {
+  /** Tải ảnh yêu cầu phiên của chủ ảnh hoặc Admin để hiển thị trong giao diện. */
+  async loadAuthorizedImageUri(relativeOrFullUrl: string, signal?: AbortSignal): Promise<string> {
     const resolved = resolveApiMediaUrl(relativeOrFullUrl) ?? relativeOrFullUrl;
     if (USE_MOCK || resolved.startsWith('data:') || resolved.startsWith('blob:')) {
       return resolved;
@@ -1210,6 +1216,7 @@ export const fashionApi = {
     }
     const resp = await fetch(resolved, {
       headers,
+      signal,
       credentials: Platform.OS === 'web' ? 'include' : 'omit',
     });
     if (!resp.ok) {
@@ -1224,9 +1231,9 @@ export const fashionApi = {
         const reader = new FileReader();
         reader.onloadend = () => {
           if (typeof reader.result === 'string') resolve(reader.result);
-          else reject(new Error('Không đọc được ảnh Try-On.'));
+          else reject(new Error('Không đọc được ảnh.'));
         };
-        reader.onerror = () => reject(new Error('Không đọc được ảnh Try-On.'));
+        reader.onerror = () => reject(new Error('Không đọc được ảnh.'));
         reader.readAsDataURL(blob);
       });
     }

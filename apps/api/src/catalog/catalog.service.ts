@@ -7,6 +7,7 @@ import { DatabaseService } from '../database/database.service';
 import { Prisma } from '../generated/prisma/client';
 import {
   catalogCategory,
+  catalogImage,
   catalogProduct,
   IMAGE_ORDER,
 } from './catalog-response';
@@ -25,6 +26,65 @@ const SORT_SQL = {
   PRICE_DESC: Prisma.sql`MIN(v.price) DESC, p.id ASC`,
 };
 
+const GARMENT_PHRASES = new Set([
+  'so mi',
+  'ao thun',
+  'ao khoac',
+  'ao dai',
+  'chan vay',
+  'quan tay',
+  'quan short',
+]);
+
+/** Chuẩn hóa từ khóa và tạo điều kiện tìm literal dùng chung cho catalog và gợi ý. */
+function catalogSearch(q?: string): Prisma.Sql {
+  // Escape ký tự LIKE để từ khóa được dùng nguyên văn, kể cả mã SKU có dấu % hoặc _.
+  const tokens = q?.normalize('NFC').trim().split(/\s+/).filter(Boolean) ?? [];
+  const searchTerms = new Map<string, boolean>();
+  for (let index = 0; index < tokens.length; index++) {
+    const pair = tokens.slice(index, index + 2).join(' ');
+    const phrase = pair
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .replace(/đ/g, 'd');
+    if (GARMENT_PHRASES.has(phrase)) {
+      searchTerms.set(pair, true);
+      index++;
+    } else {
+      searchTerms.set(tokens[index], false);
+    }
+  }
+  return searchTerms.size === 0
+    ? Prisma.empty
+    : Prisma.join(
+        [...searchTerms].map(([term, garment]) => {
+          const literal = term.replace(/[=%_]/g, '=$&');
+          const wholeWord =
+            garment || (searchTerms.size > 1 && /^\p{L}{1,2}$/u.test(term));
+          const pattern = wholeWord
+            ? '% ' + literal + ' %'
+            : '%' + literal + '%';
+          const productText = garment
+            ? Prisma.sql`CONCAT_WS(' ', p.name, p.slug)`
+            : Prisma.sql`CONCAT_WS(' ', p.name, p.slug, p.description, p.material)`;
+          // Các từ ngắn như “sơ”, “mi” cần có ranh giới để không bắt nhầm “sợi”, “mịn”.
+          const searchable = wholeWord
+            ? Prisma.sql`CONCAT(' ', REGEXP_REPLACE(${productText}, '[^[:alnum:]]+', ' '), ' ')`
+            : productText;
+          return Prisma.sql`AND (
+      ${searchable} COLLATE utf8mb4_0900_ai_ci LIKE ${pattern} ESCAPE '='
+      OR EXISTS (
+        SELECT 1 FROM product_variants search_variant
+        WHERE search_variant.product_id = p.id AND search_variant.status = 'ACTIVE'
+        AND search_variant.sku COLLATE utf8mb4_0900_ai_ci LIKE ${'%' + literal + '%'} ESCAPE '='
+      )
+    )`;
+        }),
+        ' ',
+      );
+}
+
 @Injectable()
 export class CatalogService {
   constructor(private readonly database: DatabaseService) {}
@@ -36,6 +96,65 @@ export class CatalogService {
       orderBy: { id: 'asc' },
     });
     return categories.map(catalogCategory);
+  }
+
+  /** Lấy bộ lọc, ảnh bìa và số sản phẩm công khai của từng danh mục. */
+  async facets() {
+    const db = this.database.client;
+    const [variants, categories, covers] = await Promise.all([
+      db.productVariant.groupBy({
+        by: ['size', 'color'],
+        where: { status: 'ACTIVE', product: PUBLIC_PRODUCT_VISIBILITY },
+      }),
+      db.product.groupBy({
+        by: ['categoryId'],
+        where: PUBLIC_PRODUCT_VISIBILITY,
+        _count: { _all: true },
+      }),
+      db.category.findMany({
+        where: { status: 'ACTIVE' },
+        select: {
+          id: true,
+          products: {
+            where: { ...PUBLIC_PRODUCT_VISIBILITY, images: { some: {} } },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: 1,
+            select: { images: { orderBy: IMAGE_ORDER, take: 1 } },
+          },
+        },
+      }),
+    ]);
+    return {
+      sizes: [...new Set(variants.map(({ size }) => size))],
+      colors: [...new Set(variants.map(({ color }) => color))],
+      categoryCovers: Object.fromEntries(
+        covers.flatMap(({ id, products }) => {
+          const image = products[0]?.images[0];
+          return image ? [[String(id), catalogImage(image, 'public')]] : [];
+        }),
+      ),
+      categoryCounts: Object.fromEntries(
+        categories.map(({ categoryId, _count }) => [
+          String(categoryId),
+          _count._all,
+        ]),
+      ),
+    };
+  }
+
+  /** Trả trước tên và ID, không tải ảnh hay biến thể khi khách đang gõ. */
+  async suggestions(q: string) {
+    if (q.trim().length < 2) return [];
+    const rows = await this.database.client.$queryRaw<
+      { id: bigint; name: string }[]
+    >`
+      SELECT p.id, p.name FROM products p
+      JOIN categories c ON c.id = p.category_id AND c.status = 'ACTIVE'
+      WHERE p.status = 'ACTIVE'
+        AND EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.status = 'ACTIVE')
+        ${catalogSearch(q)}
+      ORDER BY p.created_at DESC, p.id DESC LIMIT 6`;
+    return rows.map(({ id, name }) => ({ id: String(id), name }));
   }
 
   /** Chỉ trả sản phẩm công khai và các biến thể ACTIVE, gồm cả hết hàng. */
@@ -66,6 +185,7 @@ export class CatalogService {
     pageSize,
     q,
     categoryId,
+    audience,
     size,
     color,
     minPrice,
@@ -95,18 +215,8 @@ export class CatalogService {
       JOIN product_variants v ON v.product_id = p.id AND v.status = 'ACTIVE'
       WHERE p.status = 'ACTIVE'
       ${category === undefined ? Prisma.empty : Prisma.sql`AND p.category_id = ${category}`}
-      ${
-        q === undefined
-          ? Prisma.empty
-          : Prisma.sql`AND (
-        LOCATE(${q}, p.name) > 0 OR LOCATE(${q}, p.slug) > 0 OR LOCATE(${q}, p.description) > 0
-        OR EXISTS (
-          SELECT 1 FROM product_variants search_variant
-          WHERE search_variant.product_id = p.id AND search_variant.status = 'ACTIVE'
-          AND LOCATE(${q}, search_variant.sku) > 0
-        )
-      )`
-      }
+      ${audience === undefined ? Prisma.empty : Prisma.sql`AND p.target_audience = ${audience}`}
+      ${catalogSearch(q)}
       ${size === undefined ? Prisma.empty : Prisma.sql`AND v.size = ${size}`}
       ${color === undefined ? Prisma.empty : Prisma.sql`AND v.color = ${color}`}
       ${minimum === undefined ? Prisma.empty : Prisma.sql`AND v.price >= ${minimum}`}

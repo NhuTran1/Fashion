@@ -36,6 +36,7 @@ import {
   ProductInput,
   ProductPatch,
   ProductQueryParams,
+  AdminProductFilters,
   QuantityInput,
   Review,
   ReviewInput,
@@ -76,6 +77,11 @@ interface MockSessionRecord {
  * and MVP B Staff RBAC rules (docs/06-RBAC.md) so the frontend behaves identically
  * to the real NestJS + MySQL backend.
  */
+// Chuẩn hóa tiếng Việt cho chế độ demo không dùng MySQL.
+function catalogText(value: string) {
+  return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+}
+
 class MockFashionServer {
   private db: MockDatabaseState = createInitialMockDatabase();
   private sessions = new Map<string, MockSessionRecord>();
@@ -491,7 +497,7 @@ class MockFashionServer {
     await this.simulateNetwork();
     const page = Math.max(1, params.page ?? 1);
     const pageSize = Math.min(100, Math.max(1, params.pageSize ?? 20));
-    const q = params.q?.trim().toLowerCase();
+    const terms = catalogText(params.q ?? '').trim().split(/\s+/).filter(Boolean);
 
     const activeCategoryIds = new Set(
       this.db.categories.filter((c) => c.status === 'ACTIVE').map((c) => c.id),
@@ -506,17 +512,16 @@ class MockFashionServer {
       }))
       .filter((p) => p.variants.length > 0);
 
-    if (q) {
-      filtered = filtered.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q) ||
-          p.variants.some((v) => v.sku.toLowerCase().includes(q)),
-      );
-    }
-    if (params.categoryId) {
-      filtered = filtered.filter((p) => p.categoryId === params.categoryId);
-    }
+    filtered = filtered.filter((product) => {
+      const text = [product.name, product.slug, product.description, product.material ?? '', ...product.variants.map(({ sku }) => sku)];
+      if (!terms.every((term) => text.some((value) => catalogText(value).includes(term)))) return false;
+      if (params.categoryId && product.categoryId !== params.categoryId) return false;
+      if (params.audience && product.targetAudience !== params.audience) return false;
+      if (params.material && !catalogText(product.material ?? '').includes(catalogText(params.material))) return false;
+      if (!params.minRating) return true;
+      const ratings = this.db.reviews.filter(({ productId, status }) => productId === product.id && status === 'VISIBLE');
+      return ratings.length > 0 && ratings.reduce((sum, review) => sum + review.rating, 0) / ratings.length >= params.minRating;
+    });
     filtered = filtered
       .map((product) => ({
         ...product,
@@ -1033,10 +1038,23 @@ class MockFashionServer {
     token: string | null,
     page = 1,
     pageSize = 20,
+    filters: AdminProductFilters = {},
   ): Promise<Paginated<Product>> {
     await this.simulateNetwork();
     this.requireAdminOrStaff(token, null, false, 'catalog.content.edit');
-    const sorted = [...this.db.products].sort((a, b) => Number(b.id) - Number(a.id));
+    const search = catalogText(filters.q?.trim() ?? '');
+    const sorted = this.db.products.flatMap((product) => {
+      if (filters.categoryId && product.categoryId !== filters.categoryId) return [];
+      if (filters.status && product.status !== filters.status) return [];
+      const variants = product.variants.filter(({ stockQuantity: count, status }) =>
+        !filters.stock || status === 'ACTIVE' && (
+          filters.stock === 'OUT' ? count === 0 : filters.stock === 'LOW' ? count > 0 && count <= 5 : count > 5
+        ),
+      );
+      if (filters.stock && !variants.length) return [];
+      if (search && ![product.name, product.slug, ...variants.map(({ sku }) => sku)].some((text) => catalogText(text).includes(search))) return [];
+      return [{ ...product, variants }];
+    }).sort((a, b) => Number(b.id) - Number(a.id));
     const start = (page - 1) * pageSize;
     return {
       items: sorted.slice(start, start + pageSize).map((p) => ({

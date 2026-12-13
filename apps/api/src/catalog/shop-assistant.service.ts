@@ -29,6 +29,8 @@ const INTENTS = [
   ['vay', 'Tìm váy'],
   ['dam', 'Tìm đầm'],
   ['so mi', 'Áo sơ mi'],
+  ['polo', 'Polo'],
+  ['blazer', 'Blazer'],
   ['ao thun', 'Áo thun'],
   ['hoodie', 'Hoodie'],
   ['denim', 'Denim'],
@@ -36,11 +38,17 @@ const INTENTS = [
   ['len', 'Len'],
   ['linen', 'Linen'],
   ['cotton', 'Cotton'],
+  ['jeans', 'Jeans'],
   ['jean', 'Jean'],
   ['den', 'Đen'],
   ['trang', 'Trắng'],
   ['nau', 'Nâu'],
   ['xanh', 'Xanh'],
+  ['do', 'Đỏ'],
+  ['be', 'Be'],
+  ['xam', 'Xám'],
+  ['hong', 'Hồng'],
+  ['tim', 'Tím'],
   ['cong so', 'Công sở'],
   ['di lam', 'Công sở'],
   ['di choi', 'Đi chơi'],
@@ -57,12 +65,25 @@ const GARMENTS = new Set([
   'vay',
   'dam',
   'so mi',
+  'polo',
+  'blazer',
   'ao thun',
   'hoodie',
   'khoac',
   'jean',
+  'jeans',
 ]);
-const TONES = new Set(['den', 'trang', 'nau', 'xanh']);
+const TONES = new Set([
+  'den',
+  'trang',
+  'nau',
+  'xanh',
+  'do',
+  'be',
+  'xam',
+  'hong',
+  'tim',
+]);
 const FABRICS = new Set(['len', 'linen', 'cotton', 'denim']);
 
 /** So khớp từ nguyên vẹn, kể cả khi tên có dấu câu hoặc nhiều dấu cách. */
@@ -73,7 +94,18 @@ function hasTerm(input: string, term: string): boolean {
 }
 
 function recognizedWords(input: string) {
-  return INTENTS.filter(([term]) => hasTerm(input, term));
+  const original = input.toLocaleLowerCase('vi').normalize('NFC');
+  return INTENTS.filter(([term, label]) => {
+    if (term === 'do' || term === 'tim' || term === 'den') {
+      const words = original.split(/[^\p{L}\p{N}]+/u);
+      return (
+        words.includes(label.toLocaleLowerCase('vi')) ||
+        (term === 'den' && words.includes('den')) ||
+        hasTerm(input, 'mau ' + term)
+      );
+    }
+    return hasTerm(input, term);
+  });
 }
 
 /** Phân biệt từ chỉ người mặc với các từ đồng âm sau khi bỏ dấu. */
@@ -146,7 +178,9 @@ export class ShopAssistantService {
         ? Prisma.empty
         : Prisma.sql`
       LEFT JOIN (
-        SELECT p.category_id, SUM(h.weight) AS preference
+        SELECT p.category_id, SUM(h.weight) AS preference,
+          SUM(CASE WHEN p.target_audience = 'MEN' THEN h.weight ELSE 0 END) AS men,
+          SUM(CASE WHEN p.target_audience = 'WOMEN' THEN h.weight ELSE 0 END) AS women
         FROM (
           SELECT w.product_id, 3 AS weight FROM wishlist_items w WHERE w.user_id = ${userId}
           UNION ALL
@@ -170,7 +204,13 @@ export class ShopAssistantService {
         AND EXISTS (SELECT 1 FROM product_variants ready WHERE ready.product_id = p.id
           AND ready.status = 'ACTIVE' AND ready.stock_quantity > 0)
         ${onlySold ? Prisma.sql`AND sales.sold > 0` : Prisma.empty}
-      ORDER BY ${userId === undefined ? Prisma.empty : Prisma.sql`COALESCE(pref.preference, 0) DESC,`}
+        ${userId === undefined ? Prisma.empty : Prisma.sql`AND pref.preference > 0`}
+      ORDER BY ${
+        userId === undefined
+          ? Prisma.empty
+          : Prisma.sql`pref.preference DESC,
+        CASE p.target_audience WHEN 'MEN' THEN pref.men WHEN 'WOMEN' THEN pref.women ELSE 0 END DESC,`
+      }
         COALESCE(sales.sold, 0) DESC, p.created_at DESC, p.id DESC
       LIMIT 8`;
     const products = await db.product.findMany({
@@ -188,34 +228,17 @@ export class ShopAssistantService {
     });
   }
 
-  /** Gợi ý tên và SKU công khai cho ô tìm kiếm. */
-  async search(query: string) {
-    const q = query.trim();
-    if (q.length < 2) return [];
-    const rows = await this.database.client.product.findMany({
-      where: {
-        ...PUBLIC_PRODUCT_VISIBILITY,
-        OR: [
-          { name: { contains: q } },
-          { variants: { some: { status: 'ACTIVE', sku: { contains: q } } } },
-        ],
-      },
-      select: { id: true, name: true },
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
-      take: 6,
-    });
-    return rows.map(({ id, name }) => ({ id: id.toString(), name }));
-  }
-
   /** Tư vấn mua đồ từ dữ liệu catalog. Chỉ gửi từ khóa mua sắm đã nhận diện tới Groq. */
-  async chat(raw: string) {
+  async chat(raw: string, previous?: string, allowGroq = true) {
     const question = normalized(raw);
     if (hasTerm(raw, 'groq') || hasTerm(raw, 'api groq')) {
-      const configured = Boolean(process.env.GROQ_API_KEY?.trim());
+      const configured = allowGroq && Boolean(process.env.GROQ_API_KEY?.trim());
       return {
-        reply: configured
-          ? 'Cửa hàng đã cấu hình Groq để xếp hạng một số kết quả mua sắm. Câu trả lời dùng Groq sẽ có nhãn Groq · Dữ liệu cửa hàng.'
-          : 'Cửa hàng hiện đang tra cứu catalog. Groq sẽ khả dụng sau khi quản trị viên cấu hình khóa API.',
+        reply: !allowGroq
+          ? 'Bạn đang tra catalog ở chế độ khách. Đăng nhập để dùng trợ lý mua sắm có xếp hạng AI khi khả dụng.'
+          : configured
+            ? 'Cửa hàng đã cấu hình Groq để xếp hạng một số kết quả mua sắm. Câu trả lời dùng Groq sẽ có nhãn Groq · Dữ liệu cửa hàng.'
+            : 'Cửa hàng hiện đang tra cứu catalog. Groq sẽ khả dụng sau khi quản trị viên cấu hình khóa API.',
         products: [],
         source: 'catalog',
       };
@@ -250,10 +273,65 @@ export class ShopAssistantService {
         source: 'catalog',
       };
 
-    const words = recognizedWords(raw);
-    const audience = requestedAudience(raw);
-    const outing = hasTerm(raw, 'di choi') || hasTerm(raw, 'di dao');
-    const office = hasTerm(raw, 'cong so') || hasTerm(raw, 'di lam');
+    if (/^(?:xin chao|chao ban|chao|hello|hi)[!. ]*$/.test(question.trim())) {
+      return {
+        reply:
+          'Chào bạn! Mình có thể tìm đồ theo dịp, màu, size và ngân sách. Bạn đang tìm món gì?',
+        products: [],
+        source: 'catalog',
+      };
+    }
+
+    const currentWords = recognizedWords(raw);
+    const currentGarments = currentWords.filter(([term]) => GARMENTS.has(term));
+    const currentAudience = requestedAudience(raw);
+    const size = (text: string) =>
+      /\b(?:size|cỡ)\s*[:=]?\s*([a-z0-9][a-z0-9-]{0,11})\b/i
+        .exec(text.toLocaleLowerCase('vi'))?.[1]
+        ?.toUpperCase();
+    const explicitFollowUp =
+      /^(?:con|neu|the|doi sang|van|co mau|co size|co co)\b/.test(
+        question.trim(),
+      );
+    const followUp = Boolean(
+      previous &&
+      (explicitFollowUp ||
+        (!currentGarments.length &&
+          !currentAudience &&
+          (currentWords.some(
+            ([term]) => TONES.has(term) || FABRICS.has(term),
+          ) ||
+            size(raw) ||
+            budgetLimit(raw)))),
+    );
+    const priorWords = followUp ? recognizedWords(previous!) : [];
+    const words = [
+      ...currentWords,
+      ...priorWords.filter(
+        ([term]) =>
+          !currentWords.some(
+            ([current]) =>
+              current === term ||
+              [GARMENTS, TONES, FABRICS].some(
+                (group) => group.has(current) && group.has(term),
+              ),
+          ),
+      ),
+    ];
+    const audience =
+      currentAudience ?? (followUp ? requestedAudience(previous!) : undefined);
+    const currentOccasion =
+      hasTerm(raw, 'di choi') || hasTerm(raw, 'di dao')
+        ? 'outing'
+        : hasTerm(raw, 'cong so') || hasTerm(raw, 'di lam')
+          ? 'office'
+          : undefined;
+    const outing =
+      currentOccasion === 'outing' ||
+      (!currentOccasion && followUp && hasTerm(previous!, 'di choi'));
+    const office =
+      currentOccasion === 'office' ||
+      (!currentOccasion && followUp && hasTerm(previous!, 'cong so'));
     const garmentTerms = words
       .map(([term]) => term)
       .filter((term) => GARMENTS.has(term));
@@ -262,9 +340,9 @@ export class ShopAssistantService {
         !garmentTerms.some(
           (other) =>
             other !== term &&
-            (other.startsWith(`${term} `) ||
+            (other.startsWith(term + ' ') ||
               (term === 'ao' && ['so mi', 'khoac', 'hoodie'].includes(other)) ||
-              (term === 'quan' && other === 'jean')),
+              (term === 'quan' && ['jean', 'jeans'].includes(other))),
         ),
     );
     const colors = words
@@ -273,8 +351,33 @@ export class ShopAssistantService {
     const fabrics = words
       .map(([term]) => term)
       .filter((term) => FABRICS.has(term));
-    const maximum = budgetLimit(raw);
-    if (!words.length && !audience && !outing && maximum === undefined) {
+    const maximum =
+      budgetLimit(raw) ?? (followUp ? budgetLimit(previous!) : undefined);
+    const requestedSize = size(raw) ?? (followUp ? size(previous!) : undefined);
+    const context = [
+      ...words
+        .filter(
+          ([term]) =>
+            wardrobe.includes(term) ||
+            colors.includes(term) ||
+            fabrics.includes(term),
+        )
+        .map(([, label]) => label),
+      audience && 'cho ' + AUDIENCE_LABEL[audience],
+      outing ? 'đi chơi' : office ? 'công sở' : undefined,
+      maximum === undefined ? undefined : 'dưới ' + maximum + ' VND',
+      requestedSize && 'size ' + requestedSize,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    if (
+      !words.length &&
+      !audience &&
+      !outing &&
+      !office &&
+      !requestedSize &&
+      maximum === undefined
+    ) {
       return {
         reply:
           'Bạn muốn tìm áo, quần hay váy? Có thể kèm màu, chất liệu và ngân sách, ví dụ “áo sơ mi trắng dưới 400 nghìn”.',
@@ -284,6 +387,16 @@ export class ShopAssistantService {
     }
     const variants = {
       ...IN_STOCK,
+      ...(requestedSize ? { size: requestedSize } : {}),
+      ...(colors.length
+        ? {
+            OR: words
+              .filter(([term]) => colors.includes(term))
+              .map(([, label]) => ({
+                color: { contains: label },
+              })),
+          }
+        : {}),
       ...(maximum === undefined ? {} : { price: { lte: maximum } }),
     };
     const textConditions = words
@@ -313,7 +426,7 @@ export class ShopAssistantService {
         variants: { ...SHOP_PRODUCT_RELATIONS.variants, where: variants },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: 40,
+      take: 120,
     });
     const matching = rows
       .map((product) => ({
@@ -352,9 +465,14 @@ export class ShopAssistantService {
     const matches = matching.sort((a, b) => score(b) - score(a)).slice(0, 12);
     if (!matches.length) {
       return {
-        reply: audience
-          ? `Chưa có sản phẩm ${AUDIENCE_LABEL[audience]} phù hợp với yêu cầu và còn hàng. Bạn có thể đổi màu, kiểu hoặc ngân sách.`
-          : 'Chưa tìm thấy sản phẩm còn hàng khớp yêu cầu. Bạn có thể đổi màu, chất liệu hoặc tăng ngân sách.',
+        context,
+        reply: requestedSize
+          ? 'Chưa tìm thấy size ' +
+            requestedSize +
+            ' còn hàng và khớp các yêu cầu. Bạn có thể đổi size hoặc nới bộ lọc.'
+          : audience
+            ? `Chưa có sản phẩm ${AUDIENCE_LABEL[audience]} phù hợp với yêu cầu và còn hàng. Bạn có thể đổi màu, kiểu hoặc ngân sách.`
+            : 'Chưa tìm thấy sản phẩm còn hàng khớp yêu cầu. Bạn có thể đổi màu, chất liệu hoặc tăng ngân sách.',
         products: [],
         source: 'catalog',
       };
@@ -384,32 +502,34 @@ export class ShopAssistantService {
         if (!bottom) continue;
         return {
           reply: `Bạn có thể phối ${top.name} với ${bottom.name} để đi chơi. Cả hai món đang còn hàng.`,
+          context,
           products: [catalogProduct(top), catalogProduct(bottom)],
           source: 'catalog',
         };
       }
     }
-    const selection = await this.groq.select(
-      [
-        ...words.map(([, label]) => label),
-        ...(audience ? [`Dành cho ${AUDIENCE_LABEL[audience]}`] : []),
-      ].join(', '),
-      matches.map((product) => ({
-        id: product.id.toString(),
-        name: product.name,
-        material: product.material ?? undefined,
-        price: product.variants[0].price.toFixed(2),
-        colors: [...new Set(product.variants.map(({ color }) => color))].slice(
-          0,
-          8,
-        ),
-        sizes: [...new Set(product.variants.map(({ size }) => size))].slice(
-          0,
-          8,
-        ),
-        description: product.description.slice(0, 180),
-      })),
-    );
+    const selection = allowGroq
+      ? await this.groq.select(
+          [
+            ...words.map(([, label]) => label),
+            ...(audience ? [`Dành cho ${AUDIENCE_LABEL[audience]}`] : []),
+          ].join(', '),
+          matches.map((product) => ({
+            id: product.id.toString(),
+            name: product.name,
+            material: product.material ?? undefined,
+            price: product.variants[0].price.toFixed(2),
+            colors: [
+              ...new Set(product.variants.map(({ color }) => color)),
+            ].slice(0, 8),
+            sizes: [...new Set(product.variants.map(({ size }) => size))].slice(
+              0,
+              8,
+            ),
+            description: product.description.slice(0, 180),
+          })),
+        )
+      : undefined;
     const byId = new Map(
       matches.map((product) => [product.id.toString(), product]),
     );
@@ -422,6 +542,7 @@ export class ShopAssistantService {
         : outing && audience
           ? 'Đây là các món còn hàng phù hợp để đi chơi. Bạn có thể thêm màu, loại đồ hoặc ngân sách để thu hẹp lựa chọn.'
           : 'Đây là các mẫu đang có trong cửa hàng theo yêu cầu của bạn.',
+      context,
       products: selected.map((product) => catalogProduct(product)),
       source: selection ? 'groq' : 'catalog',
     };

@@ -136,9 +136,9 @@
 
 - [ ] **P1-01** — Wishlist. **Done khi:** API+UI tests if prioritized.
 - [ ] **P1-02** — Simple voucher. **Done khi:** Price validation + expiry/limits tests.
-- [ ] **P1-03** — Chatbot customer support FAQ / admin escalation. **Done khi:** No fake admin response, safe disclosures.
+- [ ] **P1-03** — Chatbot customer support FAQ / admin escalation. **Done khi:** No fake admin response, safe disclosures. Tư vấn catalog và hội thoại nhiều lượt đang REVIEW.
 - [ ] **P1-04** — Mô phỏng vận chuyển (P1). **Done khi:** Tracking được ghi rõ là mô phỏng. Tích hợp hãng vận chuyển thực thuộc P2.
-- [ ] **P1-05** — Enhanced analytics dashboard. **Done khi:** Verified metrics by order state.
+- [ ] **P1-05** — Enhanced analytics dashboard. **Done khi:** Verified metrics by order state. REVIEW, đã đối chiếu báo cáo 7/30 ngày và tồn kho bằng HTTP/MySQL.
 
 ## Checklist cho một phiên AI (không thay thế task Done)
 

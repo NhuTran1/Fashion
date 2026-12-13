@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { fashionApi } from '../api/client';
 import { sessionStore } from '../api/sessionStore';
 import { mockServer } from '../mock/mockServer';
+import { persistDemoOffers, readDemoOffers, subscribeDemoOffers, type DemoOffer } from '../mock/demoMerchandising';
 import {
   ApiClientError,
   Cart,
@@ -10,13 +11,14 @@ import {
   EntityId,
   MockFaultMode,
   Order,
+  Product,
   StaffPermission,
   User,
 } from '../types/api';
 
 /** Typed application routes supporting both Customer Storefront and Web-first Admin Ops. */
 export type AppRoute =
-  | { name: 'catalog'; view?: 'home' | 'products' }
+  | { name: 'catalog'; view?: 'home' | 'products' | 'offers'; categoryId?: EntityId }
   | { name: 'product'; productId: EntityId; initialColor?: string; initialVariantId?: EntityId }
   | { name: 'tryon'; productId?: EntityId; variantId?: EntityId; initialColor?: string }
   | { name: 'live-tryon' }
@@ -46,6 +48,10 @@ interface AppContextValue {
   sessionLoading: boolean;
   cart: Cart;
   cartLoading: boolean;
+  recentlyViewed: Product[];
+  demoOffers: DemoOffer[];
+  updateDemoOffer: (sku: string, offer?: DemoOffer) => void;
+  rememberViewed: (product: Product) => void;
   reviewedOrderItems: Record<EntityId, boolean>;
   toast: ToastBanner | null;
   nextFault: MockFaultMode;
@@ -80,6 +86,30 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [nextFault, setNextFaultState] = useState<MockFaultMode>('NONE');
 
   const route = history[history.length - 1];
+  const browsingOwner = user?.id ?? 'guest';
+  const [demoOffers, setDemoOffers] = useState(readDemoOffers);
+  useEffect(() => { persistDemoOffers(demoOffers); }, [demoOffers]);
+  useEffect(() => Platform.OS === "web" ? subscribeDemoOffers(setDemoOffers) : undefined, []);
+
+  /** Cập nhật khuyến mãi mẫu từ màn hình quản trị. */
+  const updateDemoOffer = useCallback((sku: string, offer?: DemoOffer) => {
+    if (user?.role !== 'ADMIN') return;
+    setDemoOffers((previous) => {
+      const remaining = previous.filter((item) => item.sku !== sku);
+      return offer ? [offer, ...remaining] : remaining;
+    });
+  }, [user?.role]);
+
+  const [browsing, setBrowsing] = useState<{ owner: EntityId; items: Product[] }>();
+  const recentlyViewed = browsing?.owner === browsingOwner ? browsing.items : [];
+
+  /** Ghi các món đã mở trong phiên, tách khỏi phiên của khách khác. */
+  const rememberViewed = useCallback((product: Product) => {
+    setBrowsing((previous) => {
+      const items = previous?.owner === browsingOwner ? previous.items : [];
+      return { owner: browsingOwner, items: [product, ...items.filter(({ id }) => id !== product.id)].slice(0, 4) };
+    });
+  }, [browsingOwner]);
 
   /** Display a transient notification banner to the user. */
   const showToast = useCallback((tone: ToastBanner['tone'], message: string) => {
@@ -200,7 +230,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         setPendingRoute(null);
         navigate(dest);
       } else if (loggedUser.role === 'ADMIN' || loggedUser.role === 'STAFF') {
-        navigate({ name: 'admin', tab: 'orders' });
+        navigate({ name: 'admin', tab: loggedUser.role === 'ADMIN' && !fashionApi.isMockMode() ? 'report' : 'orders' });
       } else {
         navigate({ name: 'catalog' });
       }
@@ -278,6 +308,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         cart,
         cartLoading,
         reviewedOrderItems,
+        recentlyViewed,
+        demoOffers,
+        updateDemoOffer,
+        rememberViewed,
         toast,
         nextFault,
         navigate,

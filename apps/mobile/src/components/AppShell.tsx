@@ -106,13 +106,20 @@ export function AppShell(): React.ReactElement {
     navigate({ name: 'catalog', view: 'products' });
   };
 
+  /** Quay về trang chủ để thấy các mục cá nhân hóa và xóa tìm kiếm ở đầu trang. */
+  const openHome = () => {
+    setHeaderQuery('');
+    setCatalogSearchTrigger(null);
+    navigate({ name: 'catalog', view: 'home' });
+  };
+
   const routeKey =
     route.name === 'product'
       ? `product-${route.productId}`
       : route.name === 'order-detail'
         ? `order-${route.orderId}`
         : route.name === 'catalog'
-          ? `catalog-${route.view ?? 'home'}`
+          ? `catalog-${route.view ?? 'home'}-${route.categoryId ?? ''}`
           : route.name;
 
   return (
@@ -123,14 +130,10 @@ export function AppShell(): React.ReactElement {
       ]}
     >
       {/* Responsive Header: Compact 1-tier on mobile + Full two-tier Bean Farm header on desktop */}
-      <View style={[styles.header, shadows.soft]}>
+      {route.name !== 'admin' ? <View style={[styles.header, shadows.soft]}>
         <View style={[styles.tierOne, isCompactMobile && styles.tierOneMobile]}>
           <Pressable
-            onPress={() => {
-              setHeaderQuery('');
-              setCatalogSearchTrigger({ q: '', nonce: Date.now() });
-              navigate({ name: 'catalog', view: 'home' });
-            }}
+            onPress={openHome}
             style={styles.brandBtn}
           >
             <View style={[styles.brandLogoMark, isCompactMobile && styles.brandLogoMarkMobile]}>
@@ -264,7 +267,7 @@ export function AppShell(): React.ReactElement {
               <NavTab
                 label="Trang chủ"
                 active={route.name === 'catalog' && (route.view ?? 'home') === 'home'}
-                onPress={() => navigate({ name: 'catalog', view: 'home' })}
+                onPress={openHome}
               />
               <NavTab
                 label="Sản phẩm"
@@ -274,6 +277,8 @@ export function AppShell(): React.ReactElement {
                 }
                 onPress={() => navigate({ name: 'catalog', view: 'products' })}
               />
+              <NavTab label="Giảm giá" active={route.name === 'catalog' && route.view === 'offers'}
+                onPress={() => navigate({ name: 'catalog', view: 'offers' })} />
               <NavTab
                 label="Thử đồ AI"
                 active={route.name === 'tryon' || route.name === 'live-tryon'}
@@ -288,11 +293,11 @@ export function AppShell(): React.ReactElement {
               ) : null}
               {!fashionApi.isMockMode() ? <NavTab label="Trợ lý mua sắm" active={shopChatOpen}
                 onPress={() => setShopChatOpen(true)} /> : null}
-              <NavTab
+              {user && user.role !== 'CUSTOMER' ? <NavTab
                 label="Quản trị"
-                active={route.name === 'admin'}
-                onPress={() => navigate({ name: 'admin', tab: 'orders' })}
-              />
+                active={false}
+                onPress={() => navigate({ name: 'admin', tab: user.role === 'ADMIN' && !fashionApi.isMockMode() ? 'report' : 'orders' })}
+              /> : null}
               {!user ? (
                 <NavTab
                   label="Đăng nhập"
@@ -350,7 +355,7 @@ export function AppShell(): React.ReactElement {
             </View>
           </FadeSlideIn>
         ) : null}
-      </View>
+      </View> : null}
 
       {/* Floating pill toast notification */}
       {toast ? (
@@ -376,7 +381,8 @@ export function AppShell(): React.ReactElement {
         {route.name === 'catalog' ? (
           <CatalogScreen
             viewMode={route.view ?? 'home'}
-            externalSearch={catalogSearchTrigger}
+            initialCategoryId={route.categoryId}
+            externalSearch={route.view === 'products' && !route.categoryId ? catalogSearchTrigger : null}
             onOpenChat={() => setShopChatOpen(true)}
           />
         ) : null}
@@ -407,17 +413,17 @@ export function AppShell(): React.ReactElement {
         ) : null}
         {route.name === 'orders' ? <OrdersListScreen /> : null}
         {route.name === 'order-detail' ? <OrderDetailScreen orderId={route.orderId} /> : null}
-        {route.name === 'admin' ? <AdminWorkspaceScreen initialTab={route.tab} /> : null}
+        {route.name === 'admin' ? <AdminWorkspaceScreen key={route.tab} initialTab={route.tab} /> : null}
       </FadeSlideIn>
 
       {/* Thumb-friendly Bottom Navigation Bar on Mobile */}
-      {isCompactMobile ? (
+      {isCompactMobile && route.name !== 'admin' ? (
         <View style={[styles.mobileTabBar, shadows.card]}>
           <MobileBottomTab
             glyph="⌂"
             label="Trang chủ"
             active={route.name === 'catalog' && (route.view ?? 'home') === 'home'}
-            onPress={() => navigate({ name: 'catalog', view: 'home' })}
+            onPress={openHome}
           />
           <MobileBottomTab
             glyph="▤"
@@ -429,7 +435,7 @@ export function AppShell(): React.ReactElement {
           />
           <MobileBottomTab
             glyph="☰"
-            label={!user || user.role === 'CUSTOMER' ? 'Đơn hàng' : 'Địa chỉ'}
+            label={!user || user.role === 'CUSTOMER' ? 'Đơn hàng' : 'Quản trị'}
             active={
               route.name === 'orders' ||
               route.name === 'order-detail' ||
@@ -437,15 +443,9 @@ export function AppShell(): React.ReactElement {
             }
             onPress={() =>
               user
-                ? navigate({ name: user.role === 'CUSTOMER' ? 'orders' : 'admin', tab: 'orders' })
+                ? navigate({ name: user.role === 'CUSTOMER' ? 'orders' : 'admin', tab: user.role === 'ADMIN' && !fashionApi.isMockMode() ? 'report' : 'orders' })
                 : navigate({ name: 'orders' })
             }
-          />
-          <MobileBottomTab
-            glyph="⚙"
-            label="Quản trị"
-            active={route.name === 'admin'}
-            onPress={() => navigate({ name: 'admin', tab: 'orders' })}
           />
           <MobileBottomTab
             glyph="☺"

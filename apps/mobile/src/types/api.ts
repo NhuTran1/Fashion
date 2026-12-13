@@ -328,6 +328,7 @@ export interface ProductQueryParams {
   pageSize?: number;
   q?: string;
   categoryId?: EntityId;
+  audience?: ProductAudience;
   size?: string;
   color?: string;
   minPrice?: string;
@@ -409,7 +410,22 @@ export interface ExtractedGarmentResult {
   dataUri: string;
 }
 
+export interface CatalogFacets {
+  sizes: string[];
+  colors: string[];
+  categoryCounts: Record<EntityId, number>;
+  categoryCovers?: Record<EntityId, ProductImage>;
+}
+
+export interface AdminProductFilters {
+  q?: string;
+  categoryId?: EntityId;
+  status?: CatalogStatus;
+  stock?: 'LOW' | 'OUT' | 'AVAILABLE';
+}
+
 export interface ShopAssistantReply {
+  context?: string;
   reply: string;
   products: Product[];
   source: 'groq' | 'catalog';
@@ -420,7 +436,22 @@ export interface SalesReport {
   orders: number;
   delivered: number;
   sales: string;
-  rows: Array<{ date: string; orders: number; delivered: number; sales: string }>;
+  rows: Array<{ date: string; orders: number; delivered: number; cancelled: number; signIns: number; newCustomers: number; sales: string }>;
+  statuses: Array<{ status: string; count: number }>;
+  customers: number;
+  repeatCustomers: number;
+  signIns: number;
+  repeatSignIns: number;
+  top: Array<{ id: EntityId; name: string; units: number; sales: string; imageUrl: string | null }>;
+  stock: {
+    units: number;
+    skus: number;
+    low: number;
+    out: number;
+    alerts: Array<{ id: EntityId; productId: EntityId; productName: string; sku: string; stockQuantity: number; imageUrl: string | null }>;
+  };
+  featured: Array<{ id: EntityId; name: string; category: string; imageUrl: string; stock: number }>;
+  pendingReturns: number;
 }
 
 export type ReturnKind = 'EXCHANGE' | 'RETURN';

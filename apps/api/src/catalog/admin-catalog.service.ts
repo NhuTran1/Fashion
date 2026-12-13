@@ -20,7 +20,7 @@ import {
   catalogVariant,
   IMAGE_ORDER,
 } from './catalog-response';
-import type { CatalogPageQuery } from './product-list.query';
+import type { AdminProductListQuery } from './product-list.query';
 
 const MAX_CATALOG_ID = 18_446_744_073_709_551_615n;
 const PRODUCT_RELATIONS = {
@@ -109,18 +109,69 @@ export class AdminCatalogService {
   }
 
   /** Liệt kê sản phẩm và biến thể mọi trạng thái trong cùng snapshot phân trang. */
-  listProducts({ page, pageSize }: CatalogPageQuery) {
+  listProducts({
+    page,
+    pageSize,
+    q,
+    categoryId,
+    status,
+    stock,
+  }: AdminProductListQuery) {
+    const search = q?.trim();
+    const category = categoryId === undefined ? undefined : BigInt(categoryId);
+    if (category !== undefined && category > MAX_CATALOG_ID)
+      throw new BadRequestException();
+    const variantFilter: Prisma.ProductVariantWhereInput | undefined = stock
+      ? {
+          status: 'ACTIVE',
+          stockQuantity:
+            stock === 'OUT'
+              ? 0
+              : stock === 'LOW'
+                ? { gt: 0, lte: 5 }
+                : { gt: 5 },
+        }
+      : undefined;
+    const where: Prisma.ProductWhereInput = {
+      categoryId: category,
+      status,
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search } },
+              { slug: { contains: search } },
+              {
+                variants: {
+                  some: { ...variantFilter, sku: { contains: search } },
+                },
+              },
+            ],
+          }
+        : {}),
+      ...(variantFilter ? { variants: { some: variantFilter } } : {}),
+    };
     return this.database.client.$transaction(
       async (tx) => {
-        const total = await tx.product.count();
+        const total = await tx.product.count({ where });
         const skip = (page - 1) * pageSize;
         if (skip >= total) return { items: [], page, pageSize, total };
 
         const rows = await tx.product.findMany({
+          where,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           skip,
           take: pageSize,
-          include: PRODUCT_RELATIONS,
+          include: {
+            ...PRODUCT_RELATIONS,
+            ...(variantFilter
+              ? {
+                  variants: {
+                    ...PRODUCT_RELATIONS.variants,
+                    where: variantFilter,
+                  },
+                }
+              : {}),
+          },
         });
         return {
           items: rows.map((row) => catalogProduct(row, 'admin')),

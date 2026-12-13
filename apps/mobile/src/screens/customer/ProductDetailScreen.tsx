@@ -10,6 +10,7 @@ import {
   StateCard,
   StatusBadge,
 } from '../../components/UiPrimitives';
+import { demoOfferPrice } from '../../mock/demoMerchandising';
 import { useApp } from '../../state/AppContext';
 import {
   colors,
@@ -34,7 +35,7 @@ export function ProductDetailScreen({
   initialColor?: string;
   initialVariantId?: EntityId;
 }): React.ReactElement {
-  const { user, navigate, goBack, refreshCart, handleApiError, showToast } = useApp();
+  const { user, navigate, goBack, refreshCart, handleApiError, showToast, rememberViewed, demoOffers } = useApp();
   const { width, height } = useWindowDimensions();
 
   const [product, setProduct] = useState<Product | null>(null);
@@ -96,6 +97,7 @@ export function ProductDetailScreen({
     try {
       const data = await fashionApi.getProduct(productId);
       setProduct(data);
+      rememberViewed(data);
       setShowSpin(false);
       const colorPreferred = initialColor
         ? data.variants.find((v) => v.color === initialColor && v.stockQuantity > 0) ??
@@ -118,7 +120,7 @@ export function ProductDetailScreen({
     } finally {
       setProductLoading(false);
     }
-  }, [handleApiError, initialColor, initialVariantId, productId]);
+  }, [handleApiError, initialColor, initialVariantId, productId, rememberViewed]);
 
   /** Load public VISIBLE reviews independently from product detail. */
   const loadReviews = useCallback(async () => {
@@ -287,6 +289,8 @@ export function ProductDetailScreen({
       <EditorialButton label="Góc tiếp theo" variant="secondary" compact onPress={() => shiftAngle(1)} />
     </View>
   ) : null;
+  const demoOffer = selectedVariant && selectedVariant.stockQuantity > 0
+    ? demoOffers.find(({ sku }) => sku === selectedVariant.sku) : undefined;
   const outOfStock = !selectedVariant || selectedVariant.stockQuantity <= 0;
 
   return (
@@ -364,6 +368,12 @@ export function ProductDetailScreen({
                 <StatusBadge label="Tổ hợp size/màu chưa có" tone="warning" />
               )}
             </View>
+            {selectedVariant && demoOffer ? <View style={{ backgroundColor: '#faf2e8', borderRadius: radius.sm, padding: spacing.md, gap: 4 }}>
+              <Text style={{ color: '#843b2d', fontWeight: '800' }}>
+                Ưu đãi demo {demoOffer.code} · −{demoOffer.percent}% · {formatVnd(demoOfferPrice(selectedVariant, demoOffer))}
+              </Text>
+              <Text style={{ color: '#684e3f' }}>Giá minh họa cho màu và size đang chọn. Giỏ hàng tính giá niêm yết.</Text>
+            </View> : null}
 
             <Text style={styles.description}>{product.description}</Text>
             {product.material ? <Text style={styles.description}>Chất liệu · {product.material}</Text> : null}

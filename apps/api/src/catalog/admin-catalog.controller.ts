@@ -24,7 +24,7 @@ import {
 } from './admin-catalog.dto';
 import { adminCatalogId, AdminCatalogService } from './admin-catalog.service';
 import { AdminWebGuard, type AdminWebRequest } from './admin-web.guard';
-import { CatalogPageQuery } from './product-list.query';
+import { AdminProductListQuery } from './product-list.query';
 
 // PATCH phải có ít nhất một trường hợp lệ sau khi DTO được chuyển đổi.
 function requirePatch(request: AdminWebRequest, body: object): void {
@@ -83,7 +83,7 @@ export class AdminCatalogController {
   /** Trả một trang sản phẩm quản trị. */
   @Get('products')
   @Header('Cache-Control', 'no-store')
-  listProducts(@Query() query: CatalogPageQuery) {
+  listProducts(@Query() query: AdminProductListQuery) {
     return this.admin.listProducts(query);
   }
 

@@ -1,5 +1,29 @@
 # CURRENT_STATE — snapshot ngắn cho AI
 
+**Trang chủ, báo cáo mẫu và ưu đãi theo SKU — REVIEW**
+
+- Trang chủ thay dải hàng mới bằng lưới tám sản phẩm ưu tiên đa dạng danh mục. Thêm bộ sưu tập theo phong cách, phần ưu đãi, trang Giảm giá và footer dẫn đến các trang mua sắm, đơn hàng/đổi trả và thử đồ.
+- Bấm danh mục Admin mở danh sách đã lọc. Bấm sản phẩm mở riêng chi tiết. Tồn kho và chi tiết sản phẩm có thể chỉnh mã giảm giá demo của từng SKU. Mã mặc định có sáu mẫu, mã sửa được lưu theo trình duyệt, trang khách chỉ hiện SKU công khai còn hàng và mở đúng màu/size.
+- Dashboard có Dữ liệu mẫu và Dữ liệu thật. Mẫu tạo số liệu theo ngày nhất quán giữa các kỳ và xuất CSV có tên nhận diện mẫu. Tồn kho và ảnh dùng catalog hiện tại. Mã demo hiển thị giá minh họa, không thay đổi giao dịch checkout.
+- PASS typecheck/lint Expo và kiểm tra logic mẫu. Đã kiểm thử Chrome mở trang Giảm giá với 6 mã, tạo mã thử từ Admin, mở đúng size ở chi tiết, gỡ trong Tồn kho, đổi dữ liệu dashboard và xác nhận trang chủ 390 px không tràn ngang.
+
+
+**Giao diện quản trị và ảnh danh mục — REVIEW**
+
+- Expo Web có sidebar riêng theo nhóm Vận hành, Hàng hóa và Khách hàng, kèm menu thu gọn trên màn hình 390 px. Báo cáo có năm biểu đồ theo ngày, bộ lọc 7/30/90 ngày, CSV, ảnh sản phẩm mới đăng, sản phẩm bán nhiều và SKU sắp hết.
+- Trang chủ lấy ảnh bìa từ sản phẩm công khai của chính từng danh mục và mở catalog đã lọc khi bấm. Đã xác minh trình duyệt tải đủ ảnh của 8 danh mục và mục Váy & đầm mở đúng 4 sản phẩm.
+- Danh sách Admin và tồn kho có ảnh thật. Ảnh nội bộ tải bằng phiên Admin qua API hiện hành. Đã kiểm tra đủ 6 ảnh trong tổng quan, 35 cột cho kỳ 7 ngày và biểu mẫu chỉnh tồn trực tiếp. Điều chỉnh dùng InventoryController và InventoryService hiện có, ghi delta và lý do.
+- PASS typecheck Expo, lint API, lint cơ bản Expo, 3 ca MySQL storefront-operations và 4 ca MySQL inventory. Kỳ 7 ngày trong MySQL thử nghiệm đối chiếu doanh số, đơn hủy, đăng nhập và tài khoản mới. Chủ dự án chọn sửa giao diện và quản trị trong đợt này. P1-02 về áp mã vào checkout tiếp tục để sau.
+
+
+**Rà soát cửa hàng và quản trị 2026-12-12 — REVIEW**
+
+- Catalog API và ô gợi ý dùng cùng điều kiện tìm. Tìm tiếng Việt có dấu hoặc không dấu, thu gọn khoảng trắng, nhận diện cụm trang phục, lọc đối tượng mặc và trả các size, màu còn niêm yết. Expo Web hiển thị thẻ bộ lọc, gọn trang chủ và thêm mục đã xem theo phiên. Gợi ý tài khoản dựa trên nhóm đã lưu hoặc có đơn đã giao.
+- Chat khách dùng catalog. Chat Customer có giữ điều kiện giữa các lượt, xác minh size, màu, tồn và giá trước khi xếp hạng Groq. Trên dữ liệu demo, tìm “so mi” và gợi ý cùng trả đúng 5 sơ mi. Đi chơi cho nam rồi hỏi màu đen giữ đối tượng nam/Unisex. Hỏi size 9XL trả 0 mẫu. Đã xác minh một lượt trả nguồn Groq thật.
+- Admin tổng hợp 7/30/90 ngày theo giờ Việt Nam, có doanh số COD, trạng thái đơn, sản phẩm bán nhiều, khách mua lại, khách đăng nhập lại, tồn kho và CSV. Chỉ số đăng nhập lại dùng phiên có sẵn. Catalog và tồn kho có tìm theo tên/SKU và phân trang. Form sửa SKU gọi API hiện có và thao tác xóa có bước xác nhận.
+- Kiểm tra đạt typecheck API/Expo, lint API, lint cơ bản TypeScript/Expo, 19 ca Node/NestJS, 9 ca hình học camera và 18 ca MySQL (catalog 7, Admin 4, tồn kho 4, hồi quy mới 3). MySQL thử nghiệm xác nhận doanh số 300.000 ₫ trong kỳ 7 ngày, loại đơn hủy, hai người mua và một khách mua lại. Đã rà Expo Web ở màn hình rộng và hẹp, và truy cập báo cáo, tìm SKU, công cụ sửa SKU và bộ lọc tồn kho bằng tài khoản Admin demo.
+- Thử đồ sinh ảnh còn phụ thuộc worker FASHN có mô hình. Cổng cấu hình 8000 đang trả 404 ở /health. Worker kiểm tra chạy ở cổng riêng trả tryon_ready=false. Chưa kiểm tra inference GPU hay ứng dụng native trên thiết bị thật. Chờ chủ dự án nghiệm thu.
+
 **Mở rộng catalog và chat địa chỉ — REVIEW**
 
 - Đã nhập 20 sản phẩm mới với 60 ảnh JPG, 60 SKU và tồn mẫu vào MySQL dev. Dữ liệu có trước được giữ. Tài sản và script nhập lại ở [samples/catalog-demo](../samples/catalog-demo/README.md).

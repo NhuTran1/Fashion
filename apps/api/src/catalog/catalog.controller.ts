@@ -23,6 +23,12 @@ export class CatalogController {
     return this.catalog.listProducts(query);
   }
 
+  /** Trả các lựa chọn lọc thực tế trong catalog. */
+  @Get('facets')
+  facets() {
+    return this.catalog.facets();
+  }
+
   /** Trả chi tiết công khai và danh sách biến thể để chọn size, màu. */
   @Get(':productId')
   getProduct(@Param('productId') productId: string) {

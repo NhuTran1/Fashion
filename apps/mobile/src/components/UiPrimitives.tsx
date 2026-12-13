@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -12,7 +12,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { resolveApiMediaUrl } from '../api/client';
+import { fashionApi, resolveApiMediaUrl } from '../api/client';
 import { resolveLocalProductAsset } from '../assets/productAssets';
 import { colors, radius, shadows, spacing, typography } from '../theme/tokens';
 import { ShimmerBlock } from './Motion';
@@ -159,6 +159,33 @@ export function GarmentArtwork({
   fit?: 'cover' | 'contain';
 }): React.ReactElement {
   const [failedUri, setFailedUri] = useState<string>();
+  const adminImage = uri && /^\/api\/v1\/admin\/products\/\d+\/images\/\d+\/file$/.test(uri)
+    ? uri : undefined;
+  const [authorized, setAuthorized] = useState<{ source: string; url?: string }>();
+
+  /** Tải ảnh nội bộ với phiên Web và dọn blob khi ảnh hoặc màn hình đổi. */
+  useEffect(() => {
+    if (!adminImage) return;
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    void fashionApi.loadAuthorizedImageUri(adminImage, controller.signal).then((url) => {
+      objectUrl = url;
+      if (controller.signal.aborted) {
+        if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+        return;
+      }
+      setAuthorized({ source: adminImage, url });
+    }).catch(() => {
+      if (!controller.signal.aborted) setAuthorized({ source: adminImage });
+    });
+    return () => {
+      controller.abort();
+      if (objectUrl?.startsWith('blob:')) URL.revokeObjectURL(objectUrl);
+    };
+  }, [adminImage]);
+
+  const pending = Boolean(adminImage && authorized?.source !== adminImage);
+  const displayUri = adminImage ? (pending ? undefined : authorized?.url) : uri;
   const sizeStyle: ViewStyle = aspectRatio ? { aspectRatio } : { height };
   const cornerStyle: ViewStyle | undefined = sharpBottom
     ? { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }
@@ -237,26 +264,26 @@ export function GarmentArtwork({
     );
   }
 
-  if (!uri || uri === failedUri) {
+  if (!displayUri || displayUri === failedUri) {
     return (
       <View
         style={[styles.artContainer, styles.artFallback, sizeStyle]}
         accessibilityLabel={altText}
       >
-        <Text style={styles.artFallbackText}>{uri ? 'Không tải được ảnh' : 'Chưa có ảnh'}</Text>
+        <Text style={styles.artFallbackText}>{pending ? 'Đang tải ảnh' : uri ? 'Không tải được ảnh' : 'Chưa có ảnh'}</Text>
       </View>
     );
   }
 
-  const resolvedUri = resolveApiMediaUrl(uri);
+  const resolvedUri = resolveApiMediaUrl(displayUri);
 
   return (
     <View style={[styles.artImageWrap, frameless && styles.artContainerFrameless, cornerStyle, sizeStyle]}>
       <Image
         source={{ uri: resolvedUri }}
         accessibilityLabel={altText}
-        key={uri}
-        onError={() => setFailedUri(uri)}
+        key={displayUri}
+        onError={() => setFailedUri(displayUri)}
         style={[styles.artImage, { height: '100%' }]}
         resizeMode={fit}
       />

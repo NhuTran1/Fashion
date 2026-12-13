@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { DemoOfferEditor } from './DemoOfferEditor';
+import { AdminProductControls, AdminProductPagination, AdminProductThumbnail } from './AdminProductControls';
 import { SpinVideoImport } from '../../components/SpinVideoImport';
 import { fashionApi } from '../../api/client';
 import {
@@ -13,6 +15,7 @@ import { mockServer } from '../../mock/mockServer';
 import { useApp } from '../../state/AppContext';
 import { colors, radius, shadows, spacing, typography } from '../../theme/tokens';
 import {
+  AdminProductFilters,
   CatalogStatus,
   Category,
   EntityId,
@@ -25,11 +28,23 @@ import {
 import { formatVnd } from '../../utils/format';
 
 /** Admin/Staff catalog panel managing Categories, Products, Variants, and storageKey Images (M1-10). */
-export function AdminCatalogPanel(): React.ReactElement {
+export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { initialQuery?: string; onNavigatePanel?: () => void } = {}): React.ReactElement {
   const { user, handleApiError, showToast, navigate } = useApp();
   const isAdmin = user?.role === 'ADMIN';
+  const [section, setSection] = useState<'products' | 'categories' | 'detail'>('products');
 
   const [categories, setCategories] = useState<Category[]>([]);
+  const [filters, setFilters] = useState<AdminProductFilters>(initialQuery ? { q: initialQuery } : {});
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const pageSize = 12;
+  const [confirmDelete, setConfirmDelete] = useState<{ kind: 'product' | 'variant'; id: EntityId }>();
+  const [variantEdit, setVariantEdit] = useState<{ id: EntityId; size: string; color: string; sku: string; price: string }>();
+  const [stockEdit, setStockEdit] = useState<{ id: EntityId; direction: 'add' | 'subtract'; quantity: string; reason: string }>();
+  const [stockSaving, setStockSaving] = useState(false);
+  const [stockError, setStockError] = useState('');
+  const [offerVariantId, setOfferVariantId] = useState<EntityId>();
+  const [variantSaving, setVariantSaving] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<EntityId | null>(null);
 
@@ -90,20 +105,25 @@ export function AdminCatalogPanel(): React.ReactElement {
     try {
       const [catList, prodPage] = await Promise.all([
         fashionApi.listAdminCategories(),
-        fashionApi.listAdminProducts(1, 50),
+        fashionApi.listAdminProducts(page, pageSize, filters),
       ]);
       setCategories(catList);
+      setTotal(prodPage.total);
+      if (page > 1 && !prodPage.items.length) {
+        setPage(Math.max(1, Math.ceil(prodPage.total / pageSize)));
+        return;
+      }
       setProducts(prodPage.items);
       if (catList[0]) {
         setProdCatId((prev) => catList.some((category) => category.id === prev) ? prev : (catList.find((category) => category.status === 'ACTIVE') ?? catList[0]).id);
       }
-      setSelectedProductId((current) => current ?? prodPage.items[0]?.id ?? null);
+      setSelectedProductId((current) => prodPage.items.some(({ id }) => id === current) ? current : prodPage.items[0]?.id ?? null);
     } catch (err) {
       setError(handleApiError(err, 'Không thể tải Admin Catalog.'));
     } finally {
       setLoading(false);
     }
-  }, [handleApiError]);
+  }, [filters, handleApiError, page]);
 
   useEffect(() => {
     void loadCatalog();
@@ -121,6 +141,11 @@ export function AdminCatalogPanel(): React.ReactElement {
     setEditCare(selectedProduct?.careInstructions ?? '');
     setEditSizeGuide(selectedProduct?.sizeGuide ?? '');
     setImageEdit(undefined);
+    setVariantEdit(undefined);
+    setStockEdit(undefined);
+    setOfferVariantId(undefined);
+    setStockError("");
+    setConfirmDelete(undefined);
   }, [selectedProduct?.id, selectedProduct?.name, selectedProduct?.categoryId, selectedProduct?.description, selectedProduct?.material, selectedProduct?.targetAudience, selectedProduct?.careInstructions, selectedProduct?.sizeGuide]);
 
   /** Giải thích điều kiện hiển thị theo cùng quy tắc catalog công khai. */
@@ -168,12 +193,73 @@ export function AdminCatalogPanel(): React.ReactElement {
       setProdSlug('');
       setProdDesc('');
       setSelectedProductId(created.id);
+      setSection("detail");
+      onNavigatePanel?.();
       showToast('success', 'Đã lưu sản phẩm. Thêm biến thể và ảnh trước khi xuất bản.');
-      await loadCatalog();
+      if (page !== 1 || Object.values(filters).some(Boolean)) {
+        setPage(1);
+        setFilters({});
+      } else {
+        await loadCatalog();
+      }
     } catch (err) {
       showToast('error', handleApiError(err));
     } finally {
       setProdSaving(false);
+    }
+  };
+
+  /** Lưu các thuộc tính SKU qua API chỉnh sửa hiện có. */
+  const saveVariant = async () => {
+    if (!variantEdit || !selectedProductId || variantSaving) return;
+    const price = variantEdit.price.trim().replace(',', '.');
+    if (!variantEdit.sku.trim() || !variantEdit.size.trim() || !variantEdit.color.trim() || !/^\d{1,10}(?:\.\d{1,2})?$/.test(price)) {
+      showToast('error', 'Điền SKU, size, màu và giá hợp lệ.');
+      return;
+    }
+    setVariantSaving(true);
+    try {
+      await fashionApi.updateAdminVariant(selectedProductId, variantEdit.id, {
+        sku: variantEdit.sku.trim(), size: variantEdit.size.trim(), color: variantEdit.color.trim(),
+        price: Number(price).toFixed(2),
+      });
+      setVariantEdit(undefined);
+      showToast('success', 'Đã cập nhật SKU.');
+      await loadCatalog();
+    } catch (err) {
+      showToast('error', handleApiError(err));
+    } finally {
+      setVariantSaving(false);
+    }
+  };
+
+  /** Ghi tăng hoặc giảm tồn của SKU qua dịch vụ kiểm kê hiện có và giữ lịch sử điều chỉnh. */
+  const saveStock = async () => {
+    if (!stockEdit || stockSaving) return;
+    const quantity = Number(stockEdit.quantity);
+    const reason = stockEdit.reason.trim();
+    if (!/^\d+$/.test(stockEdit.quantity) || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 2147483647 || !reason) {
+      setStockError('Nhập số lượng nguyên dương và lý do điều chỉnh.');
+      return;
+    }
+    setStockSaving(true);
+    setStockError('');
+    try {
+      const movement = await fashionApi.adjustInventory(stockEdit.id, {
+        delta: stockEdit.direction === 'add' ? quantity : -quantity,
+        reason,
+      });
+      setProducts((current) => current.map((product) => ({
+        ...product,
+        variants: product.variants.map((variant) => variant.id === stockEdit.id
+          ? { ...variant, stockQuantity: movement.stockQuantity } : variant),
+      })));
+      setStockEdit(undefined);
+      showToast('success', 'Đã cập nhật tồn. SKU còn ' + movement.stockQuantity + ' món.');
+    } catch (err) {
+      setStockError(handleApiError(err, 'Không cập nhật được tồn kho.'));
+    } finally {
+      setStockSaving(false);
     }
   };
 
@@ -383,15 +469,22 @@ export function AdminCatalogPanel(): React.ReactElement {
 
   return (
     <View style={styles.stack}>
-      {/* Categories Section */}
-      <View style={[styles.panel, shadows.card]}>
+      <View style={styles.rowWrap}>
+        <EditorialButton label="Danh sách sản phẩm" compact variant={section === 'products' ? 'primary' : 'secondary'}
+          onPress={() => { setSection('products'); onNavigatePanel?.(); }} />
+        <EditorialButton label={'Danh mục (' + categories.length + ')'} compact variant={section === 'categories' ? 'primary' : 'secondary'}
+          onPress={() => { setSection('categories'); onNavigatePanel?.(); }} />
+      </View>
+      {section === 'categories' ? <View style={[styles.panel, shadows.card]}>
         <Text style={styles.panelTitle}>Danh mục sản phẩm ({categories.length})</Text>
         <View style={styles.rowWrap}>
           {categories.map((c) => (
             <View key={c.id} style={styles.tagItem}>
-              <Text style={styles.tagText}>
-                #{c.id} {c.name} ({c.slug})
-              </Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={'Xem sản phẩm của ' + c.name}
+                onPress={() => { setFilters({ categoryId: c.id }); setPage(1); setSection('products'); onNavigatePanel?.(); }}>
+                <Text style={styles.boldText}>{c.name} ›</Text>
+                <Text style={styles.tagText}>{c.slug}</Text>
+              </Pressable>
               <StatusBadge label={c.status} tone={c.status === 'ACTIVE' ? 'success' : 'neutral'} />
               {isAdmin ? (
                 <>
@@ -461,9 +554,13 @@ export function AdminCatalogPanel(): React.ReactElement {
         ) : null}
       </View>
 
-      {/* Products Table + Creation */}
-      <View style={[styles.panel, shadows.card]}>
-        <Text style={styles.panelTitle}>Sản phẩm ({products.length})</Text>
+      : <>
+      {section === 'products' ? <View style={[styles.panel, shadows.card]}>
+        <Text style={styles.panelTitle}>{categories.find(({ id }) => id === filters.categoryId)?.name ?? 'Sản phẩm'}</Text>
+        <AdminProductControls filters={filters} categories={categories}
+          onChange={(next) => { setFilters(next); setPage(1); }} />
+        <AdminProductPagination page={page} total={total} pageSize={pageSize} onChange={setPage} />
+        {products.length === 0 ? <Text style={styles.mutedText}>Không có sản phẩm khớp bộ lọc.</Text> : null}
         <View style={styles.listStack}>
           {products.map((p) => {
             const selected = p.id === selectedProductId;
@@ -473,13 +570,18 @@ export function AdminCatalogPanel(): React.ReactElement {
                 style={[styles.productRow, selected && styles.productRowActive]}
               >
                 <View style={styles.rowInner}>
-                  <Pressable onPress={() => setSelectedProductId(p.id)} style={{ flex: 1, gap: 2 }}>
+                  <Pressable accessibilityRole="button" accessibilityLabel={'Sửa sản phẩm ' + p.name}
+                    onPress={() => { setSelectedProductId(p.id); setSection('detail'); onNavigatePanel?.(); }} style={{ flex: 1, minWidth: 216, flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+                    <AdminProductThumbnail name={p.name} url={p.images[0]?.url} />
+                    <View style={{ flex: 1, gap: 3 }}>
                     <Text style={styles.boldText}>
                       #{p.id} · {p.name}
                     </Text>
                     <Text style={styles.mutedText}>
-                      Slug: {p.slug} · {p.variants.length} biến thể · {p.images.length} ảnh
+                      {categories.find(({ id }) => id === p.categoryId)?.name ?? 'Danh mục'} · {p.variants.length} SKU · {p.images.length} ảnh
                     </Text>
+                    <Text style={styles.mutedText}>Tồn đang bán: {p.variants.filter(({ status }) => status === 'ACTIVE').reduce((sum, item) => sum + item.stockQuantity, 0)} món</Text>
+                    </View>
                   </Pressable>
                   <StatusBadge
                     label={hiddenReason(p) ?? 'Đang hiện trên web'}
@@ -493,11 +595,19 @@ export function AdminCatalogPanel(): React.ReactElement {
                         compact
                         onPress={() => void handleToggleProductStatus(p)}
                       />
+                      {confirmDelete?.kind === 'product' && confirmDelete.id === p.id ? (
+                        <EditorialButton label="Hủy xóa" compact variant="secondary" onPress={() => setConfirmDelete(undefined)} />
+                      ) : null}
                       <EditorialButton
-                        label="Xóa"
+                        label={confirmDelete?.kind === 'product' && confirmDelete.id === p.id ? 'Xác nhận xóa sản phẩm' : 'Xóa'}
                         variant="danger"
                         compact
                         onPress={async () => {
+                          if (confirmDelete?.kind !== 'product' || confirmDelete.id !== p.id) {
+                            setConfirmDelete({ kind: 'product', id: p.id });
+                            return;
+                          }
+                          setConfirmDelete(undefined);
                           try {
                             await fashionApi.removeAdminProduct(p.id);
                             if (selectedProductId === p.id) {
@@ -571,14 +681,15 @@ export function AdminCatalogPanel(): React.ReactElement {
             />
           </View>
         ) : null}
-      </View>
+      </View> : null}
 
-      {/* Selected Product Variants, Description & storageKey Images */}
-      {selectedProduct ? (
+      {/* Thông tin và các thao tác của sản phẩm đang mở. */}
+      {section === 'detail' && selectedProduct ? (
         <View style={[styles.panel, shadows.card]}>
-          <Text style={styles.panelTitle}>
-            Chi tiết biến thể & Ảnh: {selectedProduct.name}
-          </Text>
+          <View style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center' }}>
+            <AdminProductThumbnail name={selectedProduct.name} url={selectedProduct.images[0]?.url} size={78} />
+            <Text style={[styles.panelTitle, { flex: 1 }]}>{selectedProduct.name}</Text>
+          </View>
 
           <Text style={styles.mutedText}>
             {hiddenReason(selectedProduct) ?? 'Đang hiện trong danh sách sản phẩm công khai'}
@@ -665,11 +776,25 @@ export function AdminCatalogPanel(): React.ReactElement {
                         }
                       }}
                     />
+                    <EditorialButton label="Ưu đãi SKU" compact variant={offerVariantId === v.id ? 'primary' : 'secondary'}
+                      onPress={() => setOfferVariantId((current) => current === v.id ? undefined : v.id)} />
+                    <EditorialButton label="Chỉnh tồn" compact variant="secondary" disabled={stockSaving}
+                      onPress={() => { setStockError(''); setStockEdit({ id: v.id, direction: 'add', quantity: '', reason: '' }); }} />
+                    <EditorialButton label="Sửa SKU" compact variant="secondary"
+                      onPress={() => setVariantEdit({ id: v.id, sku: v.sku, size: v.size, color: v.color, price: v.price })} />
+                    {confirmDelete?.kind === 'variant' && confirmDelete.id === v.id ? (
+                      <EditorialButton label="Hủy xóa" compact variant="secondary" onPress={() => setConfirmDelete(undefined)} />
+                    ) : null}
                     <EditorialButton
-                      label="Xóa"
+                      label={confirmDelete?.kind === 'variant' && confirmDelete.id === v.id ? 'Xác nhận xóa SKU' : 'Xóa'}
                       variant="danger"
                       compact
                       onPress={async () => {
+                        if (confirmDelete?.kind !== 'variant' || confirmDelete.id !== v.id) {
+                          setConfirmDelete({ kind: 'variant', id: v.id });
+                          return;
+                        }
+                        setConfirmDelete(undefined);
                         try {
                           await fashionApi.removeAdminVariant(selectedProduct.id, v.id);
                           showToast('success', `Đã xóa SKU ${v.sku}.`);
@@ -682,6 +807,40 @@ export function AdminCatalogPanel(): React.ReactElement {
                   </View>
                 ))
               )}
+
+              {variants.filter(({ id }) => id === offerVariantId).map((variant) =>
+                <DemoOfferEditor key={variant.sku} productId={selectedProduct.id} variant={variant} />)}
+              {stockEdit ? <View style={styles.inlineForm}>
+                <Text style={styles.subTitle}>Chỉnh tồn {variants.find((variant) => variant.id === stockEdit.id)?.sku}</Text>
+                <View style={styles.rowWrap}>
+                  <EditorialButton label="Tăng tồn" compact disabled={stockSaving} variant={stockEdit.direction === 'add' ? 'primary' : 'secondary'}
+                    onPress={() => setStockEdit({ ...stockEdit, direction: 'add' })} />
+                  <EditorialButton label="Giảm tồn" compact disabled={stockSaving} variant={stockEdit.direction === 'subtract' ? 'primary' : 'secondary'}
+                    onPress={() => setStockEdit({ ...stockEdit, direction: 'subtract' })} />
+                </View>
+                <FieldInput label="Số lượng điều chỉnh" value={stockEdit.quantity} keyboardType="number-pad" maxLength={10}
+                  onChangeText={(quantity) => setStockEdit({ ...stockEdit, quantity })} />
+                <FieldInput label="Lý do điều chỉnh" value={stockEdit.reason} maxLength={255}
+                  onChangeText={(reason) => setStockEdit({ ...stockEdit, reason })} />
+                {stockError ? <Text accessibilityRole="alert" style={{ color: colors.danger }}>{stockError}</Text> : null}
+                <View style={styles.rowWrap}>
+                  <EditorialButton label="Lưu điều chỉnh tồn" compact loading={stockSaving} onPress={() => void saveStock()} />
+                  <EditorialButton label="Hủy điều chỉnh" compact variant="secondary" disabled={stockSaving}
+                    onPress={() => setStockEdit(undefined)} />
+                </View>
+              </View> : null}
+
+              {variantEdit ? <View style={styles.inlineForm}>
+                <Text style={styles.subTitle}>Chỉnh sửa biến thể</Text>
+                {([['sku', 'SKU'], ['size', 'Size'], ['color', 'Màu'], ['price', 'Giá VND']] as const).map(([field, label]) =>
+                  <FieldInput key={field} label={label} value={variantEdit[field]}
+                    onChangeText={(value) => setVariantEdit({ ...variantEdit, [field]: value })} />)}
+                <View style={styles.rowWrap}>
+                  <EditorialButton label="Lưu SKU" compact loading={variantSaving} onPress={() => void saveVariant()} />
+                  <EditorialButton label="Hủy chỉnh sửa" compact variant="secondary" disabled={variantSaving}
+                    onPress={() => setVariantEdit(undefined)} />
+                </View>
+              </View> : null}
 
               <View style={styles.inlineForm}>
                 <Text style={styles.subTitle}>Thêm biến thể mới (Tồn mặc định = 0)</Text>
@@ -884,6 +1043,7 @@ export function AdminCatalogPanel(): React.ReactElement {
           </View>
         </View>
       ) : null}
+      </>}
     </View>
   );
 }

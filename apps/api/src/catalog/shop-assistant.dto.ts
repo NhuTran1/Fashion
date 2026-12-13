@@ -22,6 +22,11 @@ export class ShopChatDto {
   @MinLength(2)
   @MaxLength(400)
   message!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(400)
+  context?: string;
 }
 
 export class SizeAdviceDto {

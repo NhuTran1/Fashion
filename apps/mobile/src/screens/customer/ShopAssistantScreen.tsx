@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { fashionApi } from '../../api/client';
-import { EditorialButton, FieldInput, GarmentArtwork, StateCard } from '../../components/UiPrimitives';
+import { EditorialButton, FieldInput, GarmentArtwork } from '../../components/UiPrimitives';
 import { useApp } from '../../state/AppContext';
 import { colors, radius, spacing } from '../../theme/tokens';
 import type { Product, ShopAssistantReply } from '../../types/api';
@@ -17,6 +17,7 @@ type ThreadReply = Omit<ShopAssistantReply, 'source'> & {
   source?: ShopAssistantReply['source'];
   destination?: ShopDestination;
   adding?: boolean;
+  login?: boolean;
 };
 
 export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) {
@@ -28,6 +29,8 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
   const thread = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const nextId = useRef(0);
   const sending = useRef(false);
+  const catalogContext = useRef<string | undefined>(undefined);
+  const isCustomer = user?.role === 'CUSTOMER';
 
   const open = (route: AppRoute) => {
     onNavigate();
@@ -44,7 +47,9 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
     try {
       const intent = shoppingIntent(text);
       let answer: ThreadReply;
-      if (intent.type === 'address') {
+      if (!isCustomer && (intent.type === 'add' || (intent.type === 'address' && intent.scope === 'saved'))) {
+        answer = { reply: 'Đăng nhập để dùng giỏ hàng và xem địa chỉ đã lưu.', products: [], login: true };
+      } else if (intent.type === 'address') {
         if (intent.scope === 'location') {
           answer = {
             reply: 'Để xem vị trí hiện tại, mở Sổ địa chỉ, chọn bản đồ rồi bấm “Dùng vị trí của tôi”. Trình duyệt sẽ hỏi bạn trước khi lấy vị trí.',
@@ -86,7 +91,8 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
             adding: true,
           };
         } else {
-          const match = await fashionApi.askShoppingAssistant(text);
+          const match = await fashionApi.askShoppingAssistant(text, catalogContext.current);
+          if (match.context) catalogContext.current = match.context;
           answer = match.products.length ? {
             ...match,
             reply: 'Mình tìm được các món dưới đây. Chọn đúng size và màu rồi xác nhận thêm vào giỏ.',
@@ -94,7 +100,8 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
           } : match;
         }
       } else {
-        answer = await fashionApi.askShoppingAssistant(text);
+        answer = await fashionApi.askShoppingAssistant(text, catalogContext.current, !isCustomer);
+        if (answer.context) catalogContext.current = answer.context;
       }
       const id = nextId.current++;
       setConversations((current) => [...current.slice(-7), { id, question: text, answer }]);
@@ -106,13 +113,6 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
       setWaiting(false);
     }
   };
-
-  if (user?.role !== 'CUSTOMER') {
-    return <View style={styles.login}>
-      <StateCard kind="empty" title="Đăng nhập Customer để hỏi trợ lý" actionLabel="Đăng nhập"
-        onAction={() => open({ name: 'auth', mode: 'login' })} />
-    </View>;
-  }
 
   return <View style={styles.body}>
     <ScrollView ref={thread} style={styles.thread} contentContainerStyle={styles.threadContent}
@@ -134,12 +134,13 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
               {answer.source ? <Text style={styles.hint}>
                 {answer.source === 'groq' ? 'Groq · Dữ liệu cửa hàng' : 'Tra cứu catalog'}
               </Text> : null}
+              {answer.login ? <EditorialButton label="Đăng nhập" compact onPress={() => open({ name: 'auth', mode: 'login' })} /> : null}
               {destination ? (
                 <EditorialButton label={destination.label} compact variant="secondary" onPress={() => open(destination.route)} />
               ) : null}
               {answer.products.map((product, index) => (
                 <ChatProductCard key={product.id} product={product} position={index + 1}
-                  startExpanded={Boolean(answer.adding)} open={open} />
+                  startExpanded={Boolean(answer.adding)} open={open} isCustomer={isCustomer} />
               ))}
             </View>
           </View>
@@ -157,10 +158,11 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
   </View>;
 }
 /** Dùng API giỏ hiện có sau khi khách xác nhận một biến thể được đề xuất. */
-function ChatProductCard({ product, position, startExpanded, open }: {
+function ChatProductCard({ product, position, startExpanded, open, isCustomer }: {
   product: Product;
   position: number;
   startExpanded: boolean;
+  isCustomer: boolean;
   open: (route: AppRoute) => void;
 }) {
   const { refreshCart, handleApiError } = useApp();
@@ -208,7 +210,7 @@ function ChatProductCard({ product, position, startExpanded, open }: {
         <EditorialButton label="Xem sản phẩm" compact variant="ghost"
           onPress={() => open({ name: 'product', productId: product.id, initialVariantId: primary?.id })} />
         {variants.length > 0 && !expanded ? (
-          <EditorialButton label="Chọn để thêm giỏ" compact variant="secondary" onPress={() => setExpanded(true)} />
+          <EditorialButton label="Chọn để thêm giỏ" compact variant="secondary" onPress={() => isCustomer ? setExpanded(true) : open({ name: 'auth', mode: 'login' })} />
         ) : null}
       </View>
       {expanded && variants.length ? (

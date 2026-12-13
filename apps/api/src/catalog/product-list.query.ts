@@ -47,6 +47,10 @@ export class ProductListQuery extends CatalogPageQuery {
   categoryId?: string;
 
   @IsOptional()
+  @IsIn(['MEN', 'WOMEN', 'UNISEX'])
+  audience?: 'MEN' | 'WOMEN' | 'UNISEX';
+
+  @IsOptional()
   @IsString()
   @MinLength(1)
   size?: string;
@@ -83,4 +87,23 @@ export class ProductListQuery extends CatalogPageQuery {
 
   @IsIn(PRODUCT_SORTS)
   sort: ProductSort = 'NEWEST';
+}
+
+export class AdminProductListQuery extends CatalogPageQuery {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
+  @IsOptional()
+  @Matches(/^[1-9][0-9]{0,19}$/)
+  categoryId?: string;
+
+  @IsOptional()
+  @IsIn(['ACTIVE', 'INACTIVE'])
+  status?: 'ACTIVE' | 'INACTIVE';
+
+  @IsOptional()
+  @IsIn(['LOW', 'OUT', 'AVAILABLE'])
+  stock?: 'LOW' | 'OUT' | 'AVAILABLE';
 }
