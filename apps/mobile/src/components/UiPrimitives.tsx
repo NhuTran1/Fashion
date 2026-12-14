@@ -213,7 +213,7 @@ export function GarmentArtwork({
   }
 
   if (uri && uri.startsWith('garment://')) {
-    const [, rawTone = '%231E3A5F', rawSil = 'shirt', rawTitle = 'SỞI'] = uri.split('://')[1]
+    const [, rawTone = '%231E3A5F', rawSil = 'shirt', rawTitle = 'NS'] = uri.split('://')[1]
       ? ['', ...uri.split('://')[1].split('/')]
       : [];
     const toneHex = overrideToneHex || decodeURIComponent(rawTone);

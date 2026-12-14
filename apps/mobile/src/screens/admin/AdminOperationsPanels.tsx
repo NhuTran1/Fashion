@@ -31,6 +31,7 @@ import {
   formatDateTime,
   formatVnd,
   getOrderStatusLabel,
+  getRoleLabel,
   getPaymentStatusLabel,
 } from '../../utils/format';
 
@@ -354,7 +355,7 @@ export function AdminOrdersPanel(): React.ReactElement {
     try {
       const updated = await fashionApi.confirmDeliveryAndCod(order.id);
       setSelectedOrder(updated);
-      showToast('success', `Đơn #${order.id} đã giao và thu COD mô phỏng (PAID).`);
+      showToast('success', `Đơn #${order.id} đã giao và thu tiền trong đơn thử nghiệm.`);
       await loadOrders();
     } catch (err) {
       showToast('error', handleApiError(err));
@@ -407,7 +408,7 @@ export function AdminOrdersPanel(): React.ReactElement {
               style={[styles.miniChip, statusFilter === st && styles.miniChipActive]}
             >
               <Text style={[styles.miniChipText, statusFilter === st && styles.miniChipTextActive]}>
-                {st}
+                {st === 'ALL' ? 'Tất cả' : getOrderStatusLabel(st)}
               </Text>
             </Pressable>
           ))}
@@ -445,9 +446,9 @@ export function AdminOrdersPanel(): React.ReactElement {
                       {formatDateTime(o.createdAt)} · {formatVnd(o.total)}
                     </Text>
                   </View>
-                  <StatusBadge label={o.status} tone="accent" />
+                  <StatusBadge label={getOrderStatusLabel(o.status)} tone="accent" />
                   <StatusBadge
-                    label={o.paymentStatus}
+                    label={getPaymentStatusLabel(o.paymentStatus)}
                     tone={o.paymentStatus === 'PAID' ? 'success' : 'warning'}
                   />
                 </View>
@@ -491,7 +492,7 @@ export function AdminOrdersPanel(): React.ReactElement {
             <View style={styles.actionBox}>
               {nextStepMap[selectedOrder.status] ? (
                 <EditorialButton
-                  label={`Chuyển sang ${nextStepMap[selectedOrder.status]}`}
+                  label={`Chuyển sang “${getOrderStatusLabel(nextStepMap[selectedOrder.status]!)}”`}
                   loading={actionBusy}
                   onPress={() =>
                     void handleAdvance(selectedOrder, nextStepMap[selectedOrder.status]!)
@@ -501,7 +502,7 @@ export function AdminOrdersPanel(): React.ReactElement {
 
               {selectedOrder.status === 'SHIPPING' ? (
                 <EditorialButton
-                  label="Xác nhận đã giao & thu COD mô phỏng (PAID)"
+                  label="Xác nhận đã giao và thu tiền"
                   loading={actionBusy}
                   onPress={() => void handleConfirmDeliveryCod(selectedOrder)}
                 />
@@ -603,7 +604,7 @@ export function AdminReviewsPanel(): React.ReactElement {
               style={[styles.miniChip, statusFilter === st && styles.miniChipActive]}
             >
               <Text style={[styles.miniChipText, statusFilter === st && styles.miniChipTextActive]}>
-                {st}
+                {st === 'ALL' ? 'Tất cả' : st === 'VISIBLE' ? 'Đang hiển thị' : 'Đã ẩn'}
               </Text>
             </Pressable>
           ))}
@@ -617,15 +618,15 @@ export function AdminReviewsPanel(): React.ReactElement {
               <View key={r.id} style={[styles.rowCard, styles.rowInner]}>
                 <View style={{ flex: 1, gap: 3 }}>
                   <Text style={styles.boldText}>
-                    Review #{r.id} · SP #{r.productId} · {r.rating}/5 ★
+                    Đánh giá #{r.id} · Sản phẩm #{r.productId} · {r.rating}/5 ★
                   </Text>
                   <Text style={styles.bodyText}>{r.content}</Text>
                   <Text style={styles.mutedText}>
-                    User #{r.userId} · OrderItem #{r.orderItemId} · {formatDateTime(r.createdAt)}
+                    Khách #{r.userId} · Món trong đơn #{r.orderItemId} · {formatDateTime(r.createdAt)}
                   </Text>
                 </View>
                 <StatusBadge
-                  label={r.status}
+                  label={r.status === 'VISIBLE' ? 'Đang hiển thị' : 'Đã ẩn'}
                   tone={r.status === 'VISIBLE' ? 'success' : 'warning'}
                 />
                 <EditorialButton
@@ -728,10 +729,9 @@ export function AdminUsersPanel(): React.ReactElement {
   return (
     <View style={styles.stack}>
       <View style={[styles.panel, shadows.card]}>
-        <Text style={styles.panelTitle}>Quản lý tài khoản & Phân quyền Staff MVP B</Text>
+        <Text style={styles.panelTitle}>Quản lý tài khoản và phân quyền nhân viên</Text>
         <Text style={styles.mutedText}>
-          Quy trình tạo Admin nằm ngoài màn hình này (AC-11). Khóa tài khoản sẽ thu hồi phiên ngay
-          lập tức.
+          Khóa tài khoản sẽ kết thúc các phiên đăng nhập đang hoạt động.
         </Text>
 
         <View style={styles.listStack}>
@@ -743,9 +743,9 @@ export function AdminUsersPanel(): React.ReactElement {
                     #{u.id} · {u.email}
                   </Text>
                 </View>
-                <StatusBadge label={u.role} tone={u.role === 'ADMIN' ? 'accent' : 'neutral'} />
+                <StatusBadge label={getRoleLabel(u.role)} tone={u.role === 'ADMIN' ? 'accent' : 'neutral'} />
                 <StatusBadge
-                  label={u.status}
+                  label={u.status === 'ACTIVE' ? 'Đang hoạt động' : 'Đã khóa'}
                   tone={u.status === 'ACTIVE' ? 'success' : 'danger'}
                 />
                 {u.role !== 'ADMIN' ? (
@@ -760,7 +760,7 @@ export function AdminUsersPanel(): React.ReactElement {
 
               {u.role === 'STAFF' ? (
                 <View style={styles.permSection}>
-                  <Text style={styles.mutedText}>Quyền RBAC v1 (chạm để cấp/thu hồi):</Text>
+                  <Text style={styles.mutedText}>Chạm để cấp hoặc thu hồi quyền</Text>
                   <View style={styles.rowWrap}>
                     {ALL_STAFF_PERMISSIONS.map((perm) => {
                       const granted = Boolean(u.permissions?.includes(perm));
@@ -786,7 +786,7 @@ export function AdminUsersPanel(): React.ReactElement {
       </View>
 
       <View style={[styles.panel, shadows.card]}>
-        <Text style={styles.panelTitle}>Admin Audit Logs ({auditLogs.length})</Text>
+        <Text style={styles.panelTitle}>Nhật ký quản trị ({auditLogs.length})</Text>
         {auditLogs.slice(0, 12).map((log) => (
           <View key={log.id} style={styles.rowCard}>
             <Text style={styles.mutedText}>

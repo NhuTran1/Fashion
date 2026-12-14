@@ -21,6 +21,13 @@ export const PUBLIC_PRODUCT_VISIBILITY = {
   variants: { some: ACTIVE_VARIANT },
 } satisfies Prisma.ProductWhereInput;
 const SORT_SQL = {
+  POPULAR: Prisma.sql`(
+    SELECT COALESCE(SUM(oi.quantity), 0)
+    FROM order_items oi
+    JOIN orders o ON o.id = oi.order_id AND o.status = 'DELIVERED'
+    JOIN product_variants pv ON pv.id = oi.variant_id
+    WHERE pv.product_id = p.id
+  ) DESC, p.created_at DESC, p.id DESC`,
   NEWEST: Prisma.sql`p.created_at DESC, p.id DESC`,
   PRICE_ASC: Prisma.sql`MIN(v.price) ASC, p.id ASC`,
   PRICE_DESC: Prisma.sql`MIN(v.price) DESC, p.id ASC`,
@@ -152,7 +159,7 @@ export class CatalogService {
       JOIN categories c ON c.id = p.category_id AND c.status = 'ACTIVE'
       WHERE p.status = 'ACTIVE'
         AND EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id AND v.status = 'ACTIVE')
-        ${catalogSearch(q)}
+      ${catalogSearch(q)}
       ORDER BY p.created_at DESC, p.id DESC LIMIT 6`;
     return rows.map(({ id, name }) => ({ id: String(id), name }));
   }
@@ -193,6 +200,7 @@ export class CatalogService {
     inStock,
     material,
     minRating,
+    season,
     sort,
   }: ProductListQuery) {
     const category = categoryId === undefined ? undefined : BigInt(categoryId);
@@ -216,6 +224,13 @@ export class CatalogService {
       WHERE p.status = 'ACTIVE'
       ${category === undefined ? Prisma.empty : Prisma.sql`AND p.category_id = ${category}`}
       ${audience === undefined ? Prisma.empty : Prisma.sql`AND p.target_audience = ${audience}`}
+        ${
+          season === 'winter'
+            ? Prisma.sql`AND c.slug IN ('ao-khoac-ao-len')`
+            : season === 'summer'
+              ? Prisma.sql`AND (c.slug IN ('ao-thun-polo', 'vay-va-dam', 'ao-so-mi-ao-thun', 'ao-so-mi') AND p.slug NOT LIKE '%long-sleeve%')`
+              : Prisma.empty
+        }
       ${catalogSearch(q)}
       ${size === undefined ? Prisma.empty : Prisma.sql`AND v.size = ${size}`}
       ${color === undefined ? Prisma.empty : Prisma.sql`AND v.color = ${color}`}

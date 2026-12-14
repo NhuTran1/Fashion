@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { fashionApi } from '../api/client';
 import { useApp } from '../state/AppContext';
-import { colors, spacing } from '../theme/tokens';
+import { displayProductName } from '../utils/format';
+import { colors, radius, spacing } from '../theme/tokens';
 import type { Order, OrderReturn, Paginated, ReturnKind, ReturnStatus } from '../types/api';
 import { EditorialButton, FieldInput, StateCard, StatusBadge } from './UiPrimitives';
 
@@ -12,7 +13,7 @@ const LABELS: Record<ReturnStatus, string> = {
 
 function RequestDetails({ request }: { request: OrderReturn }) {
   return <>
-    <Text>{request.kind === 'EXCHANGE' ? 'Đổi hàng' : 'Trả hàng'} · {request.productName} ({request.sku}) × {request.quantity}</Text>
+    <Text>{request.kind === 'EXCHANGE' ? 'Đổi hàng' : 'Trả hàng'} · {displayProductName(request.productName)} ({request.sku}) × {request.quantity}</Text>
     <StatusBadge label={LABELS[request.status]} tone={request.status === 'REJECTED' ? 'warning' : 'accent'} />
     <Text>{request.reason}</Text>
     {request.note ? <Text>Phản hồi của cửa hàng · {request.note}</Text> : null}
@@ -49,26 +50,50 @@ export function CustomerReturnsPanel({ order }: { order: Order }) {
     } finally { setBusy(false); }
   };
 
-  return <View style={{ gap: spacing.sm }}>
-    <Text style={{ fontWeight: '700' }}>Đổi trả sau khi giao</Text>
+  const available = requests ? order.items.filter((item) => !requests.some((request) => request.itemId === item.id)) : [];
+  return <View style={customerStyles.panel}>
+    <Text style={customerStyles.heading}>Đổi trả sau khi giao</Text>
     {error ? <Text accessibilityRole="alert" style={{ color: colors.danger }}>{error}</Text> : null}
-    {!requests ? <EditorialButton label="Tải lại yêu cầu đổi trả" variant="ghost" compact onPress={() => void load()} /> : null}
-    {requests?.map((request) => <View key={request.id} style={{ gap: spacing.xs, paddingVertical: spacing.xs }}>
-      <RequestDetails request={request} />
-    </View>)}
-    {requests ? order.items.filter((item) => !requests.some((request) => request.itemId === item.id)).map((item) => (
-      <EditorialButton key={item.id} label={`Đổi/trả ${item.name} · ${item.sku}`} compact variant="secondary"
-        disabled={busy} onPress={() => { setItemId(item.id); setReason(''); setKind('EXCHANGE'); }} />
-    )) : null}
-    {itemId ? <>
-      <View style={{ flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }}>
-        <EditorialButton label="Đổi hàng" compact variant={kind === 'EXCHANGE' ? 'primary' : 'ghost'} onPress={() => setKind('EXCHANGE')} disabled={busy} />
-        <EditorialButton label="Trả hàng" compact variant={kind === 'RETURN' ? 'primary' : 'ghost'} onPress={() => setKind('RETURN')} disabled={busy} />
-      </View>
-      <FieldInput label="Lý do và size bạn muốn đổi nếu có" value={reason} onChangeText={setReason} multiline maxLength={500} />
-      <EditorialButton label="Gửi yêu cầu" compact disabled={reason.trim().length < 5}
-        loading={busy} onPress={() => void submit()} />
-    </> : null}
+    {!requests && !error ? <StateCard kind="loading" title="Đang tải thông tin đổi trả" /> : null}
+    {!requests && error ? <EditorialButton label="Tải lại yêu cầu đổi trả" variant="ghost" compact onPress={() => void load()} /> : null}
+    {requests?.length ? <View style={customerStyles.group}>
+      <Text style={customerStyles.subheading}>Yêu cầu đã gửi</Text>
+      {requests.map((request) => <View key={request.id} style={customerStyles.request}>
+        <View style={customerStyles.line}>
+          <View style={customerStyles.itemInfo}>
+            <Text style={customerStyles.subheading}>{displayProductName(request.productName)}</Text>
+            <Text style={customerStyles.muted}>{request.kind === 'EXCHANGE' ? 'Đổi hàng' : 'Trả hàng'} · {request.quantity} món</Text>
+          </View>
+          <StatusBadge label={LABELS[request.status]} tone={request.status === 'REJECTED' ? 'warning' : 'accent'} />
+        </View>
+        <Text style={customerStyles.muted}>Lý do: {request.reason}</Text>
+        {request.note ? <View style={customerStyles.reply}>
+          <Text style={customerStyles.subheading}>Phản hồi của cửa hàng</Text>
+          <Text style={customerStyles.muted}>{request.note}</Text>
+        </View> : null}
+      </View>)}
+    </View> : null}
+    {available.length ? <View style={customerStyles.group}>
+      <Text style={customerStyles.subheading}>Sản phẩm có thể đổi trả</Text>
+      {available.map((item) => <View key={item.id} style={customerStyles.request}>
+        <View style={customerStyles.line}>
+          <View style={customerStyles.itemInfo}>
+            <Text style={customerStyles.subheading}>{displayProductName(item.name)}</Text>
+            <Text style={customerStyles.muted}>Màu {item.color} · Cỡ {item.size} · {item.quantity} món</Text>
+          </View>
+          <EditorialButton label={itemId === item.id ? 'Đóng' : 'Yêu cầu đổi trả'} variant="secondary" compact disabled={busy}
+            onPress={() => { setItemId(itemId === item.id ? undefined : item.id); setReason(''); setKind('EXCHANGE'); }} />
+        </View>
+        {itemId === item.id ? <View style={customerStyles.reply}>
+          <View style={customerStyles.buttons}>
+            <EditorialButton label="Đổi hàng" compact variant={kind === 'EXCHANGE' ? 'primary' : 'secondary'} onPress={() => setKind('EXCHANGE')} disabled={busy} />
+            <EditorialButton label="Trả hàng" compact variant={kind === 'RETURN' ? 'primary' : 'secondary'} onPress={() => setKind('RETURN')} disabled={busy} />
+          </View>
+          <FieldInput label={kind === 'EXCHANGE' ? 'Lý do và cỡ muốn đổi' : 'Lý do trả hàng'} value={reason} onChangeText={setReason} multiline maxLength={500} />
+          <EditorialButton label="Gửi yêu cầu" compact disabled={reason.trim().length < 5} loading={busy} onPress={() => void submit()} />
+        </View> : null}
+      </View>)}
+    </View> : null}
   </View>;
 }
 
@@ -127,3 +152,17 @@ export function AdminReturnsPanel() {
       onPress={() => { setActive(undefined); void load(page.page + 1); }} /> : null}
   </View>;
 }
+
+const customerStyles = StyleSheet.create({
+  panel: { borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1,
+    borderColor: colors.border, padding: spacing.md, gap: spacing.md },
+  heading: { color: colors.ink, fontSize: 20, fontWeight: '800' },
+  group: { gap: spacing.sm },
+  subheading: { color: colors.ink, fontSize: 14, fontWeight: '700' },
+  request: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: spacing.sm, gap: spacing.sm },
+  line: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  itemInfo: { flex: 1, minWidth: 170, gap: spacing.xs },
+  muted: { color: colors.muted, fontSize: 13, lineHeight: 19 },
+  reply: { padding: spacing.sm, backgroundColor: colors.surfaceAlt, borderRadius: radius.sm, gap: spacing.sm },
+  buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+});

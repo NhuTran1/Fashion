@@ -14,13 +14,11 @@ type AdminTab = 'orders' | 'catalog' | 'inventory' | 'reviews' | 'users' | 'repo
 type MenuItem = { id: AdminTab; label: string; icon: React.ComponentProps<typeof Ionicons>['name']; allowed: boolean };
 
 /** Hiển thị khu làm việc theo quyền hiện có, với điều hướng riêng cho cửa hàng và kho. */
-export function AdminWorkspaceScreen({ initialTab = 'orders' }: { initialTab?: AdminTab }) {
+export function AdminWorkspaceScreen({ initialTab = 'orders', catalogQuery = '' }: { initialTab?: AdminTab; catalogQuery?: string }) {
   const { user, sessionLoading, navigate, hasStaffPermission } = useApp();
   const { width } = useWindowDimensions();
   const wide = width >= 860;
-  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [catalogQuery, setCatalogQuery] = useState('');
   const panelScroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   if (sessionLoading) return <View style={styles.guard}><StateCard kind="loading" title="Đang xác minh phiên quản trị" /></View>;
@@ -47,12 +45,12 @@ export function AdminWorkspaceScreen({ initialTab = 'orders' }: { initialTab?: A
     ] },
   ];
   const allowed = groups.flatMap(({ items }) => items.filter((item) => item.allowed));
-  const selected = allowed.find(({ id }) => id === activeTab) ?? allowed[0];
+  const selected = allowed.find(({ id }) => id === initialTab) ?? allowed[0];
   const tab = selected?.id;
 
   /** Chuyển mục quản trị và thu menu trên màn hình hẹp. */
-  const openTab = (id: AdminTab) => {
-    setActiveTab(id);
+  const openTab = (id: AdminTab, query?: string) => {
+    navigate({ name: 'admin', tab: id, query });
     setMenuOpen(false);
   };
 
@@ -61,7 +59,7 @@ export function AdminWorkspaceScreen({ initialTab = 'orders' }: { initialTab?: A
       <View style={styles.brandRow}>
         <View style={styles.logo}><Ionicons name="leaf-outline" size={22} color="#153f31" /></View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.brand}>SỞI Fashion</Text>
+          <Text style={styles.brand}>NS</Text>
           <Text style={styles.inverseMuted}>Quản trị cửa hàng</Text>
         </View>
         {!wide ? <Pressable accessibilityRole="button" accessibilityLabel={menuOpen ? 'Đóng menu quản trị' : 'Mở menu quản trị'}
@@ -76,7 +74,7 @@ export function AdminWorkspaceScreen({ initialTab = 'orders' }: { initialTab?: A
           return <View key={label} style={styles.group}>
             <Text style={styles.groupLabel}>{label}</Text>
             {visible.map(({ id, label: title, icon }) => <Pressable key={id} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ selected: tab === id }}
-              onPress={() => { if (id === 'catalog') setCatalogQuery(''); openTab(id); }}
+              onPress={() => openTab(id)}
               style={[styles.navRow, tab === id && styles.navActive]}>
               <Ionicons name={icon} size={19} color={tab === id ? '#123a2d' : '#bcd0c8'} />
               <Text style={[styles.navText, tab === id && styles.navTextActive]}>{title}</Text>
@@ -97,13 +95,13 @@ export function AdminWorkspaceScreen({ initialTab = 'orders' }: { initialTab?: A
       <ScrollView ref={panelScroll} key={tab} style={{ flex: 1 }} contentContainerStyle={styles.content}>
         {!tab ? <StateCard kind="empty" title="Tài khoản chưa được cấp mục quản trị" /> : null}
         {tab === 'orders' ? <AdminOrdersPanel /> : null}
-        {tab === 'catalog' ? <AdminCatalogPanel initialQuery={catalogQuery} onNavigatePanel={() => panelScroll.current?.scrollTo({ y: 0, animated: false })} /> : null}
+        {tab === 'catalog' ? <AdminCatalogPanel key={catalogQuery} initialQuery={catalogQuery} onNavigatePanel={() => panelScroll.current?.scrollTo({ y: 0, animated: false })} /> : null}
         {tab === 'inventory' ? <AdminInventoryPanel /> : null}
         {tab === 'reviews' ? <AdminReviewsPanel /> : null}
         {tab === 'users' ? <AdminUsersPanel /> : null}
         {tab === 'returns' ? <AdminReturnsPanel /> : null}
         {tab === 'report' ? <AdminSalesPanel onOrders={() => openTab('orders')} onInventory={() => openTab('inventory')}
-          onReturns={() => openTab('returns')} onProducts={(name) => { setCatalogQuery(name.slice(0, 100)); openTab('catalog'); }} /> : null}
+          onReturns={() => openTab('returns')} onProducts={(name) => openTab('catalog', name.slice(0, 100))} /> : null}
       </ScrollView>
     </View>
   </View>;

@@ -92,5 +92,15 @@ export function getOrderStatusLabel(status: OrderStatus): string {
 
 /** Human-readable Vietnamese label for COD payment status values. */
 export function getPaymentStatusLabel(status: PaymentStatus): string {
-  return status === 'PAID' ? 'Đã thu COD (mô phỏng)' : 'Chưa thu (COD mô phỏng)';
+  return status === 'PAID' ? 'Đã thu tiền (mô phỏng)' : 'Chưa thu tiền';
+}
+
+/** Tên vai trò hiển thị trên hồ sơ và danh sách tài khoản. */
+export function getRoleLabel(role: 'CUSTOMER' | 'ADMIN' | 'STAFF'): string {
+  return { CUSTOMER: 'Khách hàng', ADMIN: 'Quản trị viên', STAFF: 'Nhân viên' }[role];
+}
+
+/** Giữ tên sản phẩm cũ trong đơn và Việt hóa nhãn ảnh mẫu khi hiển thị. */
+export function displayProductName(name: string): string {
+  return name.replace(/\bDemo 360°/gi, 'Ảnh xoay 360°');
 }

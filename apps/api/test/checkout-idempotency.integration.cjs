@@ -293,6 +293,13 @@ test('actual duplicate order key rolls back before re-reading the committed orde
   const variants = await seedVariants('unique', [4]);
   const input = await seedInput('unique', variants);
   const created = await checkout.createOrder(input);
+  // Khách có thể thêm lại sản phẩm sau khi giỏ đã xóa món trong lần đặt trước.
+  const cart = await db.cart.findUniqueOrThrow({
+    where: { userId: input.userId },
+  });
+  await db.cartItem.createMany({
+    data: input.items.map((item) => ({ ...item, cartId: cart.id })),
+  });
   const findReplay = checkout.findReplay.bind(checkout);
   let calls = 0;
   // Mô phỏng lần tra đầu bỏ sót đơn để MySQL thực sự kiểm tra UNIQUE khi INSERT.

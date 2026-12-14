@@ -394,6 +394,23 @@ export const fashionApi = {
     return (await httpRequest<Category[]>('/categories')).data;
   },
 
+  /** Đọc danh sách mã từ cửa hàng hoặc toàn bộ mã với phiên quản trị. */
+  async listOffers(admin = false): Promise<import('../mock/demoMerchandising').DemoOffer[]> {
+    return (await httpRequest<import('../mock/demoMerchandising').DemoOffer[]>(admin ? '/admin/offers' : '/offers')).data;
+  },
+
+  /** Lưu mã dùng chung cho một biến thể. */
+  async saveOffer(id: EntityId, body: { code: string; percent: number; validDays: number; maxUses: number }) {
+    return (await httpRequest<import('../mock/demoMerchandising').DemoOffer>(`/admin/offers/${id}`, {
+      method: 'PUT', body, includeCsrf: true,
+    })).data;
+  },
+
+  /** Gỡ mã dùng chung khỏi cửa hàng. */
+  async removeOffer(id: EntityId) {
+    await httpRequest(`/admin/offers/${id}`, { method: 'DELETE', includeCsrf: true });
+  },
+
   /** List public ACTIVE products with filters and pagination (operationId: listProducts). */
   async listProducts(params: ProductQueryParams = {}): Promise<Paginated<Product>> {
     if (USE_MOCK) {
@@ -412,6 +429,7 @@ export const fashionApi = {
     if (params.inStock) qs.set('inStock', 'true');
     if (params.material) qs.set('material', params.material);
     if (params.minRating) qs.set('minRating', String(params.minRating));
+    if (params.season) qs.set('season', params.season);
     if (params.sort) qs.set('sort', params.sort);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return (await httpRequest<Paginated<Product>>(`/products${suffix}`)).data;
@@ -587,8 +605,8 @@ export const fashionApi = {
   },
 
   /** Thêm lại các biến thể của đơn đã lưu vào giỏ. */
-  async reorder(orderId: EntityId): Promise<void> {
-    await httpRequest(`/orders/${orderId}/reorder`, { method: 'POST', includeCsrf: true });
+  async reorder(orderId: EntityId, items: Array<{ orderItemId: EntityId; quantity: number }>): Promise<void> {
+    await httpRequest(`/orders/${orderId}/reorder`, { method: 'POST', body: { items }, includeCsrf: true });
   },
 
   /** List Customer's own orders (operationId: listMyOrders). */

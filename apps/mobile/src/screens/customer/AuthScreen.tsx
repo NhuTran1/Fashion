@@ -95,7 +95,7 @@ export function AuthScreen({ initialMode = 'login' }: { initialMode?: 'login' | 
           </View>
 
           <Text style={styles.title}>
-            {mode === 'login' ? 'Truy cập tài khoản SỞI Atelier' : 'Tạo tài khoản mua sắm'}
+            {mode === 'login' ? 'Truy cập tài khoản NS' : 'Tạo tài khoản mua sắm'}
           </Text>
           <Text style={styles.subtitle}>
             {mode === 'login'
@@ -141,7 +141,7 @@ export function AuthScreen({ initialMode = 'login' }: { initialMode?: 'login' | 
       <FadeSlideIn delay={80} distance={14}>
         {fashionApi.isMockMode() ? (
           <View style={[styles.demoCard, shadows.card]}>
-            <Text style={styles.demoTitle}>Tài khoản mẫu kiểm thử (Synthetic Demo Data)</Text>
+            <Text style={styles.demoTitle}>Tài khoản kiểm thử</Text>
             <Text style={styles.demoHint}>
               Chọn nhanh một vai trò để kiểm thử luồng Customer, Admin MVP A hoặc Staff MVP B:
             </Text>

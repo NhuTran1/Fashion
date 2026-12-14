@@ -376,3 +376,88 @@ test('retries the whole checkout after InnoDB rolls it back as the deadlock vict
     ...extra.map(({ stockQuantity }) => stockQuantity),
   ]);
 });
+
+test('partial checkout consumes only the selected line and replays a voucher once', async () => {
+  const {
+    variants: [first, second],
+  } = await seedVariants('partial-voucher', [3, 2]);
+  const chosen = { variantId: first.id, quantity: 2 };
+  const remainder = { variantId: second.id, quantity: 1 };
+  const customer = await seedIntent('partial-voucher', [chosen, remainder]);
+  await db.variantOffer.create({
+    data: {
+      variantId: first.id,
+      code: 'TESTPARTIAL25',
+      percent: 25,
+      maxUses: 1,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    },
+  });
+  const request = {
+    ...customer,
+    items: [chosen],
+    voucherCode: 'TESTPARTIAL25',
+  };
+  const result = await checkout.createOrder(request);
+  const replay = await checkout.createOrder(request);
+  assert.equal(result.order.total.toFixed(2), '18.52');
+  assert.equal(replay.order.id, result.order.id);
+  assert.equal(replay.replayed, true);
+  const where = { cart: { userId: customer.userId } };
+  assert.deepEqual(
+    await db.cartItem.findMany({
+      where,
+      select: { variantId: true, quantity: true },
+    }),
+    [remainder],
+  );
+  await checkout.createOrder({
+    ...customer,
+    items: [remainder],
+    idempotencyKey: 'm505-partial-voucher-rest',
+  });
+  assert.equal(await db.cartItem.count({ where }), 0);
+  assert.equal(
+    (
+      await db.variantOffer.findUniqueOrThrow({
+        where: { variantId: first.id },
+      })
+    ).uses,
+    1,
+  );
+});
+
+test('the last voucher use commits once and the unsuccessful checkout keeps its cart and stock', async () => {
+  const {
+    variants: [variant],
+  } = await seedVariants('voucher-limit', [2]);
+  const items = [{ variantId: variant.id, quantity: 1 }];
+  const customers = await Promise.all([
+    seedIntent('voucher-limit-a', items),
+    seedIntent('voucher-limit-b', items),
+  ]);
+  await db.variantOffer.create({
+    data: {
+      variantId: variant.id,
+      code: 'TESTLIMIT30',
+      percent: 30,
+      maxUses: 1,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    },
+  });
+  const result = await Promise.allSettled(
+    customers.map((customer) =>
+      checkout.createOrder({ ...customer, voucherCode: 'TESTLIMIT30' }),
+    ),
+  );
+  assert.equal(result.filter(({ status }) => status === 'fulfilled').length, 1);
+  const loserIndex = result.findIndex(({ status }) => status === 'rejected');
+  assert.equal(result[loserIndex].reason.code, 'VOUCHER_UNAVAILABLE');
+  assert.equal(
+    await db.cartItem.count({
+      where: { cart: { userId: customers[loserIndex].userId } },
+    }),
+    1,
+  );
+  await assertStock([variant], [1]);
+});

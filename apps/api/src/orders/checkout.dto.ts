@@ -4,10 +4,12 @@ import {
   Equals,
   IsArray,
   IsObject,
+  IsOptional,
   IsString,
   Matches,
   ValidateNested,
 } from 'class-validator';
+import { VOUCHER_PATTERN } from '../catalog/offers.controller';
 import { AddCartItemDto, VARIANT_ID_PATTERN } from '../cart/cart.dto';
 
 export class CheckoutDto {
@@ -24,4 +26,8 @@ export class CheckoutDto {
   @ValidateNested({ each: true })
   @Type(() => AddCartItemDto)
   items!: AddCartItemDto[];
+
+  @IsOptional()
+  @Matches(VOUCHER_PATTERN)
+  voucherCode?: string;
 }

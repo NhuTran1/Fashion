@@ -89,7 +89,7 @@
 - [x] **M6-02** — Customer cancellation + safe restore stock. **Done khi:** Cancel twice no double stock restore. **Trạng thái:** DONE, hủy lặp/đồng thời, tranh khóa với chuyển SHIPPING và rollback hoàn tồn PASS qua HTTP/MySQL. Chủ dự án nghiệm thu ngày 2026-11-25.
 - [ ] **M6-03** — Admin order list/process/detail UI. **Done khi:** Admin fulfillment end-to-end.
 - [x] **M6-04** — Review schema with verified purchase rule. **Done khi:** Undelivered/not-owned purchases rejected. **Trạng thái:** DONE, schema, API review và kiểm thử đơn chưa giao/khác chủ PASS qua HTTP/MySQL. Chủ dự án nghiệm thu ngày 2026-11-25.
-- [ ] **M6-05** — Customer ratings/comments UI. **Done khi:** 1–5 stars, content validation.
+- [ ] **M6-05** — Customer ratings/comments UI. **Done khi:** 1–5 stars, content validation. **Trạng thái:** REVIEW, chi tiết đơn hiển thị đã đánh giá qua phiên và trang sản phẩm phân trang bình luận.
 - [x] **M6-06** — Admin review hide/unhide & audit. **Done khi:** Authorization/moderation tests. **Trạng thái:** DONE, kiểm thử HTTP/MySQL cho phân quyền, ẩn/hiện và audit PASS. Chủ dự án nghiệm thu ngày 2026-11-25.
 - [x] **M6-07** — Admin user status management. **Done khi:** Role escalation prevented. **Trạng thái:** DONE, kiểm thử HTTP/MySQL chặn leo thang quyền, thu hồi phiên và audit PASS. Chủ dự án nghiệm thu ngày 2026-11-25.
 - [ ] **M6-08** — Dashboard cơ bản (P1 theo phạm vi hiện tại, rà lại khi có rubric Q02/Q15). **Done khi:** Nguồn dữ liệu và trạng thái tính số liệu được xác định rõ. **Trạng thái:** DEFERRED, chủ dự án duyệt ngày 2026-11-25. Rà lại khi có rubric Q02/Q15 hoặc khi chủ dự án duyệt triển khai P1.
@@ -135,7 +135,7 @@
 ## P1 — Nice-to-have after MVP
 
 - [ ] **P1-01** — Wishlist. **Done khi:** API+UI tests if prioritized.
-- [ ] **P1-02** — Simple voucher. **Done khi:** Price validation + expiry/limits tests.
+- [ ] **P1-02** — Simple voucher. **Done khi:** Price validation + expiry/limits tests. **Trạng thái:** REVIEW, đã xác minh mã chung cho quản trị và khách, giới hạn lượt và giao dịch checkout trên MySQL thử nghiệm.
 - [ ] **P1-03** — Chatbot customer support FAQ / admin escalation. **Done khi:** No fake admin response, safe disclosures. Tư vấn catalog và hội thoại nhiều lượt đang REVIEW.
 - [ ] **P1-04** — Mô phỏng vận chuyển (P1). **Done khi:** Tracking được ghi rõ là mô phỏng. Tích hợp hãng vận chuyển thực thuộc P2.
 - [ ] **P1-05** — Enhanced analytics dashboard. **Done khi:** Verified metrics by order state. REVIEW, đã đối chiếu báo cáo 7/30 ngày và tồn kho bằng HTTP/MySQL.

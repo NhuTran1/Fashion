@@ -11,7 +11,7 @@ import {
   MinLength,
 } from 'class-validator';
 
-const PRODUCT_SORTS = ['NEWEST', 'PRICE_ASC', 'PRICE_DESC'] as const;
+const PRODUCT_SORTS = ['NEWEST', 'PRICE_ASC', 'PRICE_DESC', 'POPULAR'] as const;
 type ProductSort = (typeof PRODUCT_SORTS)[number];
 
 // Chỉ chuyển chuỗi chữ số thập phân của query thành số.
@@ -84,6 +84,10 @@ export class ProductListQuery extends CatalogPageQuery {
   @Min(1)
   @Max(5)
   minRating?: number;
+
+  @IsOptional()
+  @IsIn(['summer', 'winter'])
+  season?: 'summer' | 'winter';
 
   @IsIn(PRODUCT_SORTS)
   sort: ProductSort = 'NEWEST';

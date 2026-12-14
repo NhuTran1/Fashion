@@ -52,7 +52,9 @@ assert.ok(Number.isInteger(port) && port > 0 && port <= 65535 && process.env.SEE
 
 // Kiểm tra đủ bộ ảnh của mỗi mẫu trước khi ghi sản phẩm.
 const photos = new Map();
-for (const [slug] of garments) {
+const offersOnly = process.argv.includes('--offers-only');
+const colorsOnly = process.argv.includes('--colors-only');
+for (const [slug] of offersOnly || colorsOnly ? [] : garments) {
   for (const view of views) {
     const path = `${view.folder}/${slug}/${view.file}`;
     const file = await readFile(new URL(`./${path}`, import.meta.url));
@@ -108,55 +110,128 @@ async function addMissingImages(product, model, color) {
 }
 
 try {
-  const existingCategories = await request('/admin/categories');
-  const categoryIds = new Map();
-  for (const [slug, name] of Object.entries(categories)) {
-    const row = existingCategories.find((item) => item.slug === slug) ??
-      await request('/admin/categories', 'POST', { slug, name, status: 'ACTIVE' });
-    assert.equal(row.status, 'ACTIVE', 'Danh mục hiện đang ẩn: ' + name);
-    categoryIds.set(slug, row.id);
-  }
+  if (!offersOnly && !colorsOnly) {
+    const existingCategories = await request('/admin/categories');
+    const categoryIds = new Map();
+    for (const [slug, name] of Object.entries(categories)) {
+      const row = existingCategories.find((item) => item.slug === slug) ??
+        await request('/admin/categories', 'POST', { slug, name, status: 'ACTIVE' });
+      assert.equal(row.status, 'ACTIVE', 'Danh mục hiện đang ẩn: ' + name);
+      categoryIds.set(slug, row.id);
+    }
 
-  const products = new Map();
-  for (let page = 1; ; page++) {
-    const { items, total } = await request(`/admin/products?page=${page}&pageSize=100`);
-    for (const item of items) products.set(item.slug, item);
-    if (page * 100 >= total) break;
-  }
+    const products = new Map();
+    for (let page = 1; ; page++) {
+      const { items, total } = await request(`/admin/products?page=${page}&pageSize=100`);
+      for (const item of items) products.set(item.slug, item);
+      if (page * 100 >= total) break;
+    }
 
-  for (const [model, name, category, color, targetAudience, material, price, description] of garments) {
-    const slug = 'demo-fashion-' + model;
-    const previous = products.get(slug);
-    if (previous?.status === 'ACTIVE') {
-      if (!previous.variants.some((variant) => variant.color === color)) {
-        console.log('Bỏ qua màu mẫu đã đổi', previous.id, name);
+    for (const [model, name, category, color, targetAudience, material, price, description] of garments) {
+      const slug = 'demo-fashion-' + model;
+      const previous = products.get(slug);
+      if (previous?.status === 'ACTIVE') {
+        if (!previous.variants.some((variant) => variant.color === color)) {
+          console.log('Bỏ qua màu mẫu đã đổi', previous.id, name);
+          continue;
+        }
+        const added = await addMissingImages(previous, model, color);
+        console.log(added ? `Đã thêm ${added} ảnh` : 'Đã đủ ảnh', previous.id, name);
         continue;
       }
-      const added = await addMissingImages(previous, model, color);
-      console.log(added ? `Đã thêm ${added} ảnh` : 'Đã đủ ảnh', previous.id, name);
-      continue;
-    }
-    const product = previous ?? await request('/admin/products', 'POST', {
-      name, slug, categoryId: categoryIds.get(category), description: description + ' Hình ảnh kết xuất 3D dành cho catalog demo.',
-      targetAudience, material, status: 'INACTIVE',
-    });
-    const path = '/admin/products/' + product.id;
-    const variants = await request(path + '/variants');
+      const product = previous ?? await request('/admin/products', 'POST', {
+        name, slug, categoryId: categoryIds.get(category), description: description + ' Ảnh minh họa sản phẩm.',
+        targetAudience, material, status: 'INACTIVE',
+      });
+      const path = '/admin/products/' + product.id;
+      const variants = await request(path + '/variants');
 
-    for (const [size, quantity] of sizes) {
-      const sku = `DF-${model.toUpperCase()}-${size}`;
-      const variant = variants.find((item) => item.sku === sku) ??
-        await request(path + '/variants', 'POST', { sku, size, color, price: price.toFixed(2), status: 'ACTIVE' });
-      if (!variant.stockQuantity) {
-        await request(`/admin/inventory/${variant.id}/adjustments`, 'POST',
-          { delta: quantity, reason: 'Tồn khởi tạo catalog thời trang demo' });
+      for (const [size, quantity] of sizes) {
+        const sku = `DF-${model.toUpperCase()}-${size}`;
+        const variant = variants.find((item) => item.sku === sku) ??
+          await request(path + '/variants', 'POST', { sku, size, color, price: price.toFixed(2), status: 'ACTIVE' });
+        if (!variant.stockQuantity) {
+          await request(`/admin/inventory/${variant.id}/adjustments`, 'POST',
+            { delta: quantity, reason: 'Tồn khởi tạo catalog thời trang demo' });
+        }
+      }
+
+      await addMissingImages(product, model, color);
+      await request(path, 'PATCH', { status: 'ACTIVE' });
+      console.log('Đã xuất bản', product.id, name);
+    }
+  }
+
+  if (!offersOnly) {
+    const colorGroups = [
+      {
+        model: 'baggy-wide-leg-jeans', previousName: 'Quần Jeans Ống Rộng Xanh', name: 'Quần Bò Ống Rộng',
+        colors: [['TERRACOTTA', 'Đỏ gạch', 'quan-ong-rong-do-gach.jpg'], ['BLACK', 'Đen', 'quan-ong-rong-den.jpg']],
+      },
+      {
+        model: 'plaid-flannel-shirt', previousName: 'Áo Sơ Mi Caro Flannel Đỏ', name: 'Áo Sơ Mi Ca Rô',
+        colors: [['NAVY', 'Xanh đen', 'ao-ca-ro-xanh-den.jpg']],
+      },
+    ];
+    for (const { model, previousName, name, colors } of colorGroups) {
+      const slug = 'demo-fashion-' + model;
+      const { items } = await request('/admin/products?q=' + encodeURIComponent(slug));
+      const product = items.find((item) => item.slug === slug);
+      if (!product) continue;
+      const path = '/admin/products/' + product.id;
+      const photos = await request(path + '/images');
+      const variants = await request(path + '/variants');
+      for (const [skuColor, color, fileName] of colors) {
+        const altText = 'Mặt trước | ' + color;
+        if (!photos.some((image) => image.altText === altText)) {
+          const photo = await readFile(new URL('./colors/' + fileName, import.meta.url));
+          const form = new FormData();
+          form.append('altText', altText);
+          form.append('file', new Blob([photo], { type: 'image/jpeg' }), fileName);
+          await request(path + '/images/upload', 'POST', form);
+        }
+        for (const [size, quantity] of sizes) {
+          const original = variants.find(({ sku }) => sku === `DF-${model.toUpperCase()}-${size}`);
+          if (!original) continue;
+          const sku = `DF-${model.toUpperCase()}-${skuColor}-${size}`;
+          const existing = variants.find((item) => item.sku === sku);
+          const variant = existing ?? await request(path + '/variants', 'POST', {
+            sku, size, color, price: original.price, status: 'ACTIVE',
+          });
+          const history = '/admin/inventory/' + variant.id + '/adjustments';
+          if (!variant.stockQuantity && (!existing || !(await request(history + '?pageSize=1')).total)) {
+            await request(history, 'POST', { delta: quantity, reason: 'Tồn khởi tạo cho màu mẫu ' + color });
+          }
+        }
+        console.log('Đã kiểm tra ảnh và biến thể', color, name);
+      }
+      if (product.name === previousName) await request(path, 'PATCH', { name });
+    }
+  }
+
+  if (offersOnly || process.argv.includes('--with-offers')) {
+    const examples = new Map([
+      ['DF-RED-SUMMER-DRESS-M', ['DAMHE20', 20]],
+      ['DF-KHAKI-CHINO-PANTS-M', ['CHINO15', 15]],
+      ['DF-GRAY-CARDIGAN-SWEATER-S', ['LEN25', 25]],
+      ['DF-WHITE-DRESS-SHIRT-M', ['SOMI10', 10]],
+      ['DF-DENIM-MINI-SKIRT-L', ['DENIM15', 15]],
+      ['DF-WHITE-HOODIE-M', ['HOODIE15', 15]],
+    ]);
+    const offers = await request('/admin/offers');
+    const usedSkus = new Set(offers.map(({ sku }) => sku));
+    const usedCodes = new Set(offers.map(({ code }) => code));
+    for (const [sku, [code, percent]] of examples) {
+      if (usedSkus.has(sku) || usedCodes.has(code)) continue;
+      const { items } = await request('/admin/products?q=' + encodeURIComponent(sku));
+      const variant = items.flatMap(({ variants }) => variants).find((item) => item.sku === sku);
+      if (variant) {
+        await request('/admin/offers/' + variant.id, 'PUT', { code, percent, validDays: 30, maxUses: 100 });
+        console.log('Đã tạo mã thử', code, sku);
       }
     }
-
-    await addMissingImages(product, model, color);
-    await request(path, 'PATCH', { status: 'ACTIVE' });
-    console.log('Đã xuất bản', product.id, name);
   }
+
 } finally {
   await request('/auth/logout', 'POST');
 }

@@ -1,7 +1,7 @@
 import { Platform, ViewStyle } from 'react-native';
 
 /**
- * Fresh, vibrant e-commerce design tokens for SỞI Fashion inspired by the Bean Farm
+ * Fresh, vibrant e-commerce design tokens for NS inspired by the Bean Farm
  * storefront structure: luminous white surfaces, crisp emerald-green primary actions,
  * warm golden-amber category highlights, and soft mint promotional hero backdrops.
  */
@@ -132,5 +132,12 @@ export const colorSwatchMap: Record<string, string> = {
 
 /** Resolve a swatch hex color from a garment color label with a neutral fallback. */
 export function resolveColorSwatch(colorName: string): string {
-  return colorSwatchMap[colorName] ?? '#9BA1AB';
+  const normalized = colorName.toLocaleLowerCase('vi').trim();
+  const specific: Record<string, string> = {
+    'xanh denim': '#6586AD', 'xanh xám': '#768DA5', 'xanh lam': '#4273B1',
+    'xanh đen': '#2F557A', 'đỏ đen': '#8A252E', 'đỏ gạch': '#A44739', 'trắng ngà': '#F3EAD8', 'đa sắc': '#A86972',
+  };
+  const named = Object.entries(colorSwatchMap).find(([name]) => name.toLocaleLowerCase('vi') === normalized)?.[1];
+  const base = Object.entries(colorSwatchMap).find(([name]) => normalized.startsWith(name.toLocaleLowerCase('vi') + ' '))?.[1];
+  return specific[normalized] ?? named ?? base ?? '#9BA1AB';
 }

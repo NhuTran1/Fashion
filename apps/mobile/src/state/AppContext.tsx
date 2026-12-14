@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { routeFromLocation, routeUrl } from './webRoutes';
 import { Platform } from 'react-native';
 import { fashionApi } from '../api/client';
 import { sessionStore } from '../api/sessionStore';
@@ -12,27 +13,33 @@ import {
   MockFaultMode,
   Order,
   Product,
+  ProductAudience,
   StaffPermission,
   User,
 } from '../types/api';
 
 /** Typed application routes supporting both Customer Storefront and Web-first Admin Ops. */
+export type AssistantPick = { productId: EntityId; variantIds: EntityId[] };
+
 export type AppRoute =
-  | { name: 'catalog'; view?: 'home' | 'products' | 'offers'; categoryId?: EntityId }
+  | { name: 'catalog'; view?: 'home' | 'products' | 'offers'; categoryId?: EntityId;
+      season?: 'summer' | 'winter'; query?: string; audience?: ProductAudience; assistantPicks?: AssistantPick[] }
   | { name: 'product'; productId: EntityId; initialColor?: string; initialVariantId?: EntityId }
   | { name: 'tryon'; productId?: EntityId; variantId?: EntityId; initialColor?: string }
   | { name: 'live-tryon' }
   | { name: 'cart' }
   | { name: 'wishlist' }
-  | { name: 'checkout' }
+  | { name: 'checkout'; variantIds?: EntityId[] }
   | { name: 'order-success'; order: Order; replayed: boolean }
   | { name: 'orders' }
+  | { name: 'notifications' }
   | { name: 'order-detail'; orderId: EntityId }
   | { name: 'addresses'; selectMode?: boolean }
   | { name: 'auth'; mode?: 'login' | 'register' }
   | { name: 'profile' }
   | {
       name: 'admin';
+      query?: string;
       tab?: 'catalog' | 'inventory' | 'orders' | 'reviews' | 'users' | 'report' | 'returns';
     };
 
@@ -71,11 +78,27 @@ interface AppContextValue {
   hasStaffPermission: (perm: StaffPermission) => boolean;
 }
 
+const ERROR_LABELS: Record<string, string> = {
+  VALIDATION_ERROR: 'Vui lòng kiểm tra lại thông tin đã nhập.',
+  INVALID_CREDENTIALS: 'Địa chỉ thư điện tử hoặc mật khẩu chưa đúng.',
+  FORBIDDEN: 'Tài khoản của bạn không có quyền thực hiện thao tác này.',
+  NOT_FOUND: 'Không tìm thấy nội dung này.',
+  OUT_OF_STOCK: 'Món bạn chọn đã hết hàng hoặc không đủ số lượng.',
+  CART_CHANGED: 'Giỏ hàng đã thay đổi. Vui lòng kiểm tra lại.',
+  IDEMPOTENCY_CONFLICT: 'Yêu cầu này đã được dùng cho đơn khác. Hãy kiểm tra lịch sử đơn hàng.',
+  INVALID_ORDER_STATE: 'Trạng thái hiện tại của đơn chưa cho phép thao tác này.',
+  REVIEW_ALREADY_EXISTS: 'Bạn đã đánh giá món này.',
+  REVIEW_NOT_ELIGIBLE: 'Bạn có thể đánh giá món này sau khi đơn đã giao.',
+  RATE_LIMITED: 'Bạn đã thao tác nhiều lần. Vui lòng chờ một lúc rồi thử lại.',
+};
+
 const AppContext = createContext<AppContextValue | null>(null);
 
 /** Provide global auth session, cart state, navigation stack, and error handling across screens. */
 export function AppProvider({ children }: { children: React.ReactNode }): React.ReactElement {
-  const [history, setHistory] = useState<AppRoute[]>([{ name: 'catalog' }]);
+  const [history, setHistory] = useState<AppRoute[]>(() => [
+    Platform.OS === 'web' && typeof window !== 'undefined' ? routeFromLocation(window.location) : { name: 'catalog' },
+  ]);
   const [pendingRoute, setPendingRoute] = useState<AppRoute | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [sessionLoading, setSessionLoading] = useState<boolean>(true);
@@ -87,9 +110,19 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const route = history[history.length - 1];
   const browsingOwner = user?.id ?? 'guest';
-  const [demoOffers, setDemoOffers] = useState(readDemoOffers);
-  useEffect(() => { persistDemoOffers(demoOffers); }, [demoOffers]);
-  useEffect(() => Platform.OS === "web" ? subscribeDemoOffers(setDemoOffers) : undefined, []);
+  const mockOffers = fashionApi.isMockMode();
+  const [demoOffers, setDemoOffers] = useState(() => mockOffers ? readDemoOffers() : []);
+  useEffect(() => {
+    if (mockOffers) return;
+    let active = true;
+    const load = () => void fashionApi.listOffers(user?.role === 'ADMIN').then((offers) => {
+      if (active) setDemoOffers(offers);
+    }).catch(() => undefined);
+    load();
+    return () => { active = false; };
+  }, [mockOffers, route.name, route.name === 'catalog' ? route.view : undefined, user?.role]);
+  useEffect(() => { if (mockOffers) persistDemoOffers(demoOffers); }, [demoOffers, mockOffers]);
+  useEffect(() => mockOffers && Platform.OS === "web" ? subscribeDemoOffers(setDemoOffers) : undefined, [mockOffers]);
 
   /** Cập nhật khuyến mãi mẫu từ màn hình quản trị. */
   const updateDemoOffer = useCallback((sku: string, offer?: DemoOffer) => {
@@ -121,21 +154,43 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     setToast(null);
   }, []);
 
-  /** Push a new route onto the navigation history stack. */
-  const navigate = useCallback((next: AppRoute) => {
-    setHistory((prev) => {
-      const top = prev[prev.length - 1];
-      if (JSON.stringify(top) === JSON.stringify(next)) {
-        return prev;
-      }
-      return [...prev, next];
-    });
-  }, []);
+  const web = Platform.OS === 'web' && typeof window !== 'undefined';
+  useEffect(() => {
+    if (!web) return;
+    const onPop = () => setHistory([routeFromLocation(window.location)]);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [web]);
 
-  /** Return to the previous route or fall back to catalog. */
+  /** Điều hướng theo địa chỉ trên web và theo ngăn xếp trong ứng dụng. */
+  const navigate = useCallback((next: AppRoute) => {
+    if (web) {
+      const url = routeUrl(next);
+      if (url !== window.location.pathname + window.location.search) {
+        const depth = Number(window.history.state?.nsDepth) || 0;
+        window.history.pushState({ nsDepth: depth + 1 }, '', url);
+      }
+      setHistory([next]);
+      return;
+    }
+    setHistory((prev) => JSON.stringify(prev[prev.length - 1]) === JSON.stringify(next) ? prev : [...prev, next]);
+  }, [web]);
+
+  /** Quay lại mục đã mở trước đó hoặc về trang chủ khi truy cập bằng liên kết trực tiếp. */
   const goBack = useCallback(() => {
+    if (web) {
+      if (window.history.state?.nsDepth > 0) window.history.back();
+      else navigate({ name: 'catalog' });
+      return;
+    }
     setHistory((prev) => (prev.length > 1 ? prev.slice(0, -1) : [{ name: 'catalog' }]));
-  }, []);
+  }, [navigate, web]);
+
+  /** Đặt lại địa chỉ khi đăng xuất hoặc đặt lại phiên kiểm thử. */
+  const resetRoute = useCallback(() => {
+    if (web) window.history.replaceState({ nsDepth: 0 }, '', '/');
+    setHistory([{ name: 'catalog' }]);
+  }, [web]);
 
   /** Refresh authenticated Customer's cart from the API. */
   const refreshCart = useCallback(async () => {
@@ -201,14 +256,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           setCart({ items: [], subtotal: '0.00' });
           setPendingRoute(route.name === 'auth' ? null : route);
           navigate({ name: 'auth', mode: 'login' });
+          return 'Vui lòng đăng nhập để tiếp tục.';
         } else if (error.code === 'CSRF_INVALID' && Platform.OS === 'web') {
           void fashionApi.readWebCsrf().catch(() => undefined);
-          return `${error.message} Hệ thống đã làm mới CSRF token, vui lòng thử lại thao tác.`;
+          return 'Xác thực đã hết hạn. Vui lòng thử lại thao tác.';
         }
-        return `${error.message} [${error.code} · ${error.requestId}]`;
-      }
-      if (error instanceof Error) {
-        return error.message;
+        const localized = /[à-ỹ]/iu.test(error.message);
+        return localized ? error.message : ERROR_LABELS[error.code] ?? fallbackMessage;
       }
       return fallbackMessage;
     },
@@ -252,9 +306,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     setUser(null);
     setCart({ items: [], subtotal: '0.00' });
     setReviewedOrderItems({});
-    setHistory([{ name: 'catalog' }]);
+    resetRoute();
     showToast('info', 'Đã đăng xuất khỏi phiên làm việc.');
-  }, [showToast]);
+  }, [resetRoute, showToast]);
 
   /** Remember an orderItemId reviewed during the active session (per M1-09 contract limit). */
   const markOrderItemReviewed = useCallback((orderItemId: EntityId) => {
@@ -284,9 +338,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     setCart({ items: [], subtotal: '0.00' });
     setReviewedOrderItems({});
     setNextFaultState('NONE');
-    setHistory([{ name: 'catalog' }]);
+    resetRoute();
     showToast('success', 'Đã khôi phục dữ liệu mẫu ban đầu.');
-  }, [showToast]);
+  }, [resetRoute, showToast]);
 
   /** Check whether active user (Admin or Staff) holds a specific operational permission. */
   const hasStaffPermission = useCallback(

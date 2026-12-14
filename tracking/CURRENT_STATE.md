@@ -1,5 +1,27 @@
 # CURRENT_STATE — snapshot ngắn cho AI
 
+
+**Trợ lý mở kết quả trên trang sản phẩm — REVIEW**
+
+- Câu hỏi về bộ sưu tập mùa đông hoặc mùa hè mở danh sách theo mùa và đối tượng mặc nếu có. Khi tìm được sản phẩm cụ thể, trợ lý hiển thị các sản phẩm và biến thể phù hợp trên trang mua sắm. Đường dẫn kết quả đọc lại sản phẩm công khai và tồn kho khi tải lại.
+- Khung chat gửi lời xác nhận, tự thu gọn trên màn hình hẹp và tiếp tục trả lời tại chỗ cho các câu về mã giảm giá. Trợ lý giữ danh sách kết quả trong hội thoại để tham chiếu khi khách muốn thêm món.
+- Đạt kiểm tra kiểu Expo và Chrome ở 390 px, 1440 px với mùa hè cho nam, áo dài, tải lại danh sách và giữ câu hỏi mã giảm giá trong chat.
+
+**Trải nghiệm NS và địa chỉ trang Web — REVIEW**
+
+- Web dùng URL tiếng Việt và lịch sử trình duyệt cho danh sách, chi tiết sản phẩm, hồ sơ, đơn hàng và các mục quản trị. Chi tiết sản phẩm quản trị theo hai cột ảnh và thông tin trên máy tính. Trang hồ sơ và đổi trả chia theo nhóm thao tác.
+- Trợ lý chỉ gợi ý mẫu có thông tin giữ ấm khi khách hỏi mùa đông và giữ điều kiện khi hỏi thêm màu. Áo sơ mi ca rô và quần bò ống rộng có thêm ba màu minh họa trong catalog phát triển, với ảnh riêng và tồn theo cỡ.
+- Mua lại hỗ trợ từng dòng và số lượng trong đơn đã mua. API dùng giỏ hàng hiện tại để kiểm tra chủ đơn và cập nhật theo giao dịch. Thanh toán tiếp tục xử lý những dòng khách chọn.
+- Đạt 7 ca tích hợp HTTP/MySQL, kiểm tra kiểu dữ liệu, lint API và kiểm tra Chrome 390/1440 px với địa chỉ tải lại được, chọn màu, hồ sơ, đổi trả và hai cột quản trị. Kiểm tra trên thiết bị native thực vẫn chờ nghiệm thu.
+
+
+**Cửa hàng NS, đặt hàng theo dòng đã chọn và mã giảm giá — REVIEW**
+
+- Quản trị có khung sản phẩm chia theo thông tin, biến thể/tồn/mã giảm giá và ảnh. Tổng quan hiển thị hai biểu đồ theo ngày, mặc định dữ liệu thật. Khách có nút thông báo đơn, chi tiết đơn tiếng Việt, bộ sưu tập mùa, xếp theo lượng bán từ đơn đã giao, đổi màu linh hoạt và phân trang đánh giá.
+- Đặt hàng COD trừ tồn và xóa các món đã chọn trong một giao dịch. Mã giảm giá theo biến thể được lưu trên máy chủ, công bố khi còn hiệu lực và được xác minh cùng số lượt trong giao dịch đặt đơn. Hỗ trợ tạo sáu mã thử bằng cờ `--offers-only` khi catalog mẫu đã được nhập.
+- Đã áp dụng 14 migration trên MySQL thử nghiệm, đạt 50 ca tích hợp, kiểm tra kiểu API/Expo, lint API và đóng gói Expo Web. Đã xác minh hai phiên Chrome ở 1366 px và 390 px, gồm hai biểu đồ, mua một phần, giỏ về 0 và thông báo. Migration cũng đã áp dụng vào MySQL dev cục bộ và sáu mã thử đã được tạo. Chờ nghiệm thu trên thiết bị thực.
+
+
 **Trang chủ, báo cáo mẫu và ưu đãi theo SKU — REVIEW**
 
 - Trang chủ thay dải hàng mới bằng lưới tám sản phẩm ưu tiên đa dạng danh mục. Thêm bộ sưu tập theo phong cách, phần ưu đãi, trang Giảm giá và footer dẫn đến các trang mua sắm, đơn hàng/đổi trả và thử đồ.

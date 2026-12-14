@@ -302,3 +302,114 @@ test('admin filters by SKU and stock, reports exact COD and counts previously de
   await read('/admin/reports/sales?days=365', 400, admin);
   await read('/admin/reports/sales?days=7', 403, buyer);
 });
+
+test('chỉ quản trị được đổi mã và phiên khách thấy cập nhật của cùng SKU', async () => {
+  const path = '/admin/offers/' + shirtSku.id;
+  const offer = { code: 'NS-SHIRT25', percent: 25, validDays: 30, maxUses: 3 };
+  const put = (headers) =>
+    fetch(base + path, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(offer),
+    });
+  assert.equal((await put(buyer)).status, 403);
+  assert.equal((await put(admin)).status, 200);
+  const publicOffers = await read('/offers');
+  assert(
+    publicOffers.some(
+      ({ code, sku }) => code === offer.code && sku === shirtSku.sku,
+    ),
+  );
+  assert.equal(
+    (await fetch(base + path, { method: 'DELETE', headers: admin })).status,
+    204,
+  );
+  assert(!(await read('/offers')).some(({ code }) => code === offer.code));
+});
+
+test('sắp xếp bán chạy và lọc theo mùa đều dùng được với tìm kiếm', async () => {
+  const popular = await read('/products?sort=POPULAR&q=OPS_SHIRT-M');
+  assert.equal(popular.items[0].id, shirtId);
+  const winter = await read('/products?season=winter&q=OPS_SHIRT-M');
+  assert.equal(winter.total, 0);
+});
+
+test('áo khoác mùa đông chỉ trả mẫu có thông tin giữ ấm và giữ mùa khi hỏi tiếp về màu', async () => {
+  const category = await db.category.create({
+    data: { name: 'Áo khoác thử', slug: 'ops-winter', status: 'ACTIVE' },
+  });
+  for (const [suffix, name, description] of [
+    ['puffer', 'Áo Khoác Phao Đỏ', 'Áo chần bông giữ ấm'],
+    ['denim', 'Áo Khoác Denim Đỏ', 'Dáng ngắn, chất vải bò thông thường'],
+  ]) {
+    await db.product.create({
+      data: {
+        categoryId: category.id,
+        slug: 'ops-' + suffix,
+        name,
+        description,
+        status: 'ACTIVE',
+        variants: {
+          create: {
+            sku: 'OPS-WINTER-' + suffix,
+            size: 'M',
+            color: 'Đỏ',
+            price: '100000.00',
+            stockQuantity: 2,
+            status: 'ACTIVE',
+          },
+        },
+      },
+    });
+  }
+  const first = await chat('áo khoác mùa đông');
+  const followUp = await chat('có màu đỏ không?', first.context);
+  for (const result of [first, followUp]) {
+    assert.deepEqual(
+      result.products.map(({ name }) => name),
+      ['Áo Khoác Phao Đỏ'],
+    );
+    assert.match(result.reply, /giữ ấm/);
+  }
+});
+
+test('mua lại một phần chỉ thêm số lượng đã chọn và từ chối dòng của đơn khác', async () => {
+  const order = await db.order.findFirstOrThrow({
+    where: { userId: buyerId, items: { some: { quantity: 2 } } },
+    include: { items: true },
+  });
+  const foreign = await db.orderItem.findFirstOrThrow({
+    where: { order: { userId: otherBuyerId } },
+  });
+  const valid = String(order.items[0].id);
+  const reorder = (items) =>
+    fetch(base + '/orders/' + order.id + '/reorder', {
+      method: 'POST',
+      headers: { ...buyer, 'content-type': 'application/json' },
+      body: JSON.stringify({ items }),
+    });
+  assert.equal(
+    (
+      await reorder([
+        { orderItemId: valid, quantity: 1 },
+        { orderItemId: String(foreign.id), quantity: 1 },
+      ])
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await reorder([{ orderItemId: valid, quantity: 3 }])).status,
+    400,
+  );
+  assert.equal((await reorder([])).status, 400);
+  assert.equal((await read('/cart', 200, buyer)).items.length, 0);
+  const response = await reorder([{ orderItemId: valid, quantity: 1 }]);
+  assert.equal(response.status, 200);
+  assert.deepEqual(
+    (await response.json()).items.map(({ variantId, quantity }) => [
+      variantId,
+      quantity,
+    ]),
+    [[String(shirtSku.id), 1]],
+  );
+});

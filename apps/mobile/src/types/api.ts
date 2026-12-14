@@ -21,7 +21,7 @@ export type OrderStatus =
 export type PaymentStatus = 'UNPAID' | 'PAID';
 export type PaymentMethod = 'COD';
 export type ReviewStatus = 'VISIBLE' | 'HIDDEN';
-export type ProductSort = 'NEWEST' | 'PRICE_ASC' | 'PRICE_DESC';
+export type ProductSort = 'NEWEST' | 'PRICE_ASC' | 'PRICE_DESC' | 'POPULAR';
 
 /** Staff operational permissions defined in docs/06-RBAC.md (MVP B). */
 export type StaffPermission =
@@ -215,6 +215,7 @@ export interface Cart {
 }
 
 export interface CheckoutInput {
+  voucherCode?: string;
   addressId: EntityId;
   method: PaymentMethod;
   items: CartLine[];
@@ -228,6 +229,7 @@ export interface OrderAddressSnapshot {
 }
 
 export interface OrderLine {
+  reviewed?: boolean;
   id: EntityId;
   variantId: EntityId;
   sku: string;
@@ -324,6 +326,7 @@ export interface Paginated<T> {
 }
 
 export interface ProductQueryParams {
+  season?: 'summer' | 'winter';
   page?: number;
   pageSize?: number;
   q?: string;

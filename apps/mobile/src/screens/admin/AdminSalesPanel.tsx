@@ -5,21 +5,17 @@ import { EditorialButton, StateCard } from '../../components/UiPrimitives';
 import { demoSalesReport } from '../../mock/demoMerchandising';
 import { useApp } from '../../state/AppContext';
 import { colors, radius, spacing } from '../../theme/tokens';
-import type { OrderStatus, SalesReport } from '../../types/api';
-import { formatVnd, getOrderStatusLabel } from '../../utils/format';
+import type { SalesReport } from '../../types/api';
+import { formatVnd } from '../../utils/format';
 import { AdminProductThumbnail } from './AdminProductControls';
 
 type Period = 7 | 30 | 90;
-type Metric = 'sales' | 'orders' | 'delivered' | 'signIns' | 'newCustomers';
+type Metric = 'sales' | 'orders';
 type ReportRow = SalesReport['rows'][number];
 const PERIODS: Period[] = [7, 30, 90];
-const ORDER_STATES: OrderStatus[] = ['PENDING', 'CONFIRMED', 'PACKING', 'SHIPPING', 'DELIVERED', 'CANCELLED'];
 const CHARTS: Array<{ key: Metric; title: string; tint: string }> = [
-  { key: 'sales', title: 'Doanh số COD', tint: '#0e8a57' },
+  { key: 'sales', title: 'Doanh số', tint: '#0e8a57' },
   { key: 'orders', title: 'Đơn đã đặt', tint: '#3e63af' },
-  { key: 'delivered', title: 'Đơn đã giao và thu COD', tint: '#a56810' },
-  { key: 'signIns', title: 'Khách đăng nhập', tint: '#774cb2' },
-  { key: 'newCustomers', title: 'Tài khoản khách mới', tint: '#217d8b' },
 ];
 
 /** Tổng hợp số liệu theo ngày, hình ảnh sản phẩm và các lối xử lý nhanh. */
@@ -29,7 +25,7 @@ export function AdminSalesPanel({ onOrders, onInventory, onReturns, onProducts }
   const { handleApiError } = useApp();
   const { width } = useWindowDimensions();
   const [days, setDays] = useState<Period>(30);
-  const [sample, setSample] = useState(true);
+  const [sample, setSample] = useState(false);
   const [report, setReport] = useState<SalesReport>();
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -98,20 +94,7 @@ export function AdminSalesPanel({ onOrders, onInventory, onReturns, onProducts }
           <Text style={styles.heading}>{title} theo ngày</Text>
           <DailyChart rows={current.rows} metric={key} tint={tint} />
         </View>)}
-        <View style={[styles.panel, { width: width >= 1180 ? '49%' : '100%' }]}>
-          <Text style={styles.heading}>Trạng thái đơn trong kỳ</Text>
-          {ORDER_STATES.map((status) => {
-            const count = current.statuses.find((row) => row.status === status)?.count ?? 0;
-            const percent = current.orders ? Math.round(count / current.orders * 100) : 0;
-            return <View key={status} style={styles.row}>
-              <Text style={styles.rowLabel}>{getOrderStatusLabel(status)}</Text>
-              <View style={styles.track}><View style={[styles.fill, { width: (percent + '%') as `${number}%` }]} /></View>
-              <Text style={styles.rowNumber}>{count}</Text>
-            </View>;
-          })}
-        </View>
       </View>
-      <Text style={styles.muted}>Khách đăng nhập theo ngày được đếm một lần mỗi ngày. Lượt xem ẩn danh không có trong báo cáo.</Text>
 
       <View style={styles.panel}>
         <View style={styles.summary}>
@@ -208,9 +191,6 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, paddingVertical: 6, borderBottomWidth: 1, borderColor: colors.border },
   rowLabel: { flex: 2, minWidth: 100, fontWeight: '600', color: colors.ink },
-  rowNumber: { minWidth: 24, textAlign: 'right', fontWeight: '700', color: colors.ink },
-  track: { minWidth: 45, flex: 2, height: 8, borderRadius: radius.pill, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: colors.accent },
   chartReading: { color: colors.ink, fontSize: 13, fontWeight: '700' },
   axis: { height: 116, justifyContent: 'space-between', paddingRight: spacing.sm },
   axisText: { color: colors.muted, fontSize: 10, lineHeight: 15 },

@@ -1,3 +1,5 @@
+import { Ionicons } from '@expo/vector-icons';
+import { NotificationsScreen, unreadOrders, useOrderNotifications } from '../screens/customer/NotificationsScreen';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -29,6 +31,7 @@ import { ShopChatDock } from './ShopChatDock';
 import { WishlistScreen } from '../screens/customer/WishlistScreen';
 import { TryOnStudioScreen } from '../screens/customer/TryOnStudioScreen';
 import { useApp } from '../state/AppContext';
+import { routeUrl } from '../state/webRoutes';
 import { colors, radius, shadows, spacing, typography } from '../theme/tokens';
 import { MockFaultMode } from '../types/api';
 import { FadeSlideIn } from './Motion';
@@ -66,16 +69,20 @@ export function AppShell(): React.ReactElement {
   const { width } = useWindowDimensions();
   const [showQaBar, setShowQaBar] = useState(false);
   const [shopChatOpen, setShopChatOpen] = useState(false);
-  const [headerQuery, setHeaderQuery] = useState('');
-  const [catalogSearchTrigger, setCatalogSearchTrigger] = useState<{
-    q: string;
-    nonce: number;
-  } | null>(null);
+  const urlQuery = route.name === 'catalog' ? route.query ?? '' : '';
+  const [headerQuery, setHeaderQuery] = useState(urlQuery);
+  useEffect(() => setHeaderQuery(urlQuery), [urlQuery]);
+
 
   const cartCount = cart.items.reduce((sum, item) => sum + item.quantity, 0);
   const isWide = width >= 920;
   const isCompactMobile = width < 768;
   const canUseCart = !user || user.role === 'CUSTOMER';
+  const notifications = useOrderNotifications(
+    user?.role === 'CUSTOMER' ? user.id : undefined,
+    route.name === 'notifications' || route.name === 'order-success' ? route.name : undefined,
+  );
+  const unread = unreadOrders(notifications);
 
   // Pop animation whenever cart item count changes.
   const cartScale = useRef(new Animated.Value(1)).current;
@@ -102,14 +109,12 @@ export function AppShell(): React.ReactElement {
 
   /** Submit header search bar into Catalog Products view. */
   const handleHeaderSearch = () => {
-    setCatalogSearchTrigger({ q: headerQuery.trim(), nonce: Date.now() });
-    navigate({ name: 'catalog', view: 'products' });
+    navigate({ name: 'catalog', view: 'products', query: headerQuery.trim() || undefined });
   };
 
   /** Quay về trang chủ để thấy các mục cá nhân hóa và xóa tìm kiếm ở đầu trang. */
   const openHome = () => {
     setHeaderQuery('');
-    setCatalogSearchTrigger(null);
     navigate({ name: 'catalog', view: 'home' });
   };
 
@@ -119,7 +124,7 @@ export function AppShell(): React.ReactElement {
       : route.name === 'order-detail'
         ? `order-${route.orderId}`
         : route.name === 'catalog'
-          ? `catalog-${route.view ?? 'home'}-${route.categoryId ?? ''}`
+          ? `catalog-${routeUrl(route)}`
           : route.name;
 
   return (
@@ -142,8 +147,7 @@ export function AppShell(): React.ReactElement {
             {!isCompactMobile ? (
               <View>
                 <Text style={styles.brandWordmark}>
-                  <Text style={{ color: colors.accent }}>SỞI </Text>
-                  <Text style={{ color: colors.amber }}>Fashion</Text>
+                  <Text style={{ color: colors.accent }}>NS </Text>
                 </Text>
                 <Text style={styles.brandTagline}>Chất lượng - Tự nhiên</Text>
               </View>
@@ -157,7 +161,7 @@ export function AppShell(): React.ReactElement {
                 value={headerQuery}
                 onChangeText={setHeaderQuery}
                 onSubmitEditing={handleHeaderSearch}
-                placeholder="Tìm áo, quần, blazer..."
+                placeholder="Tìm áo, quần, váy..."
                 placeholderTextColor={colors.muted}
                 style={styles.mobileSearchField}
                 returnKeyType="search"
@@ -167,7 +171,7 @@ export function AppShell(): React.ReactElement {
                 <Pressable
                   onPress={() => {
                     setHeaderQuery('');
-                    setCatalogSearchTrigger({ q: '', nonce: Date.now() });
+                    navigate({ name: 'catalog', view: 'products' });
                   }}
                   style={styles.mobileSearchClear}
                 >
@@ -181,7 +185,7 @@ export function AppShell(): React.ReactElement {
                 value={headerQuery}
                 onChangeText={setHeaderQuery}
                 onSubmitEditing={handleHeaderSearch}
-                placeholder="Tìm kiếm áo sơ mi, quần denim, blazer..."
+                placeholder="Tìm kiếm áo sơ mi, quần bò, áo khoác..."
                 placeholderTextColor={colors.muted}
                 style={styles.headerSearchInput}
                 returnKeyType="search"
@@ -215,6 +219,15 @@ export function AppShell(): React.ReactElement {
               </>
             ) : null}
 
+            {canUseCart ? <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={unread ? `Thông báo, ${unread} cập nhật chưa xem` : 'Thông báo'}
+              style={[styles.notificationButton, route.name === 'notifications' && styles.utilityPillActive]}
+              onPress={() => navigate({ name: 'notifications' })}>
+              <Ionicons name="notifications-outline" size={19} color={colors.ink} />
+              {!isCompactMobile ? <Text style={styles.utilityText}>Thông báo</Text> : null}
+              {unread ? <View style={styles.cartCountBadge}><Text style={styles.cartCountText}>{unread}</Text></View> : null}
+            </Pressable> : null}
             {canUseCart ? (
               <Animated.View style={{ transform: [{ scale: cartScale }] }}>
                 <Pressable
@@ -225,6 +238,7 @@ export function AppShell(): React.ReactElement {
                     (route.name === 'cart' || route.name === 'checkout') &&
                       styles.utilityPillActive,
                   ]}
+                  accessibilityRole="button"
                   accessibilityLabel="Giỏ hàng"
                 >
                   <Text style={styles.utilityText}>{isCompactMobile ? '🛍' : 'Giỏ hàng'}</Text>
@@ -277,7 +291,7 @@ export function AppShell(): React.ReactElement {
                 }
                 onPress={() => navigate({ name: 'catalog', view: 'products' })}
               />
-              <NavTab label="Giảm giá" active={route.name === 'catalog' && route.view === 'offers'}
+              <NavTab label="Mã giảm giá" active={route.name === 'catalog' && route.view === 'offers'}
                 onPress={() => navigate({ name: 'catalog', view: 'offers' })} />
               <NavTab
                 label="Thử đồ AI"
@@ -310,7 +324,7 @@ export function AppShell(): React.ReactElement {
             <Pressable
               onPress={() =>
                 user?.role === 'CUSTOMER'
-                  ? navigate({ name: cartCount > 0 ? 'checkout' : 'catalog' })
+                  ? navigate({ name: cartCount > 0 ? 'cart' : 'catalog' })
                   : navigate({ name: 'auth', mode: 'login' })
               }
               style={styles.quickOrderBtn}
@@ -382,7 +396,10 @@ export function AppShell(): React.ReactElement {
           <CatalogScreen
             viewMode={route.view ?? 'home'}
             initialCategoryId={route.categoryId}
-            externalSearch={route.view === 'products' && !route.categoryId ? catalogSearchTrigger : null}
+            season={route.season}
+            initialQuery={route.query}
+            initialAudience={route.audience}
+            assistantPicks={route.assistantPicks}
             onOpenChat={() => setShopChatOpen(true)}
           />
         ) : null}
@@ -407,13 +424,14 @@ export function AppShell(): React.ReactElement {
         {route.name === 'wishlist' ? <WishlistScreen /> : null}
         {route.name === 'addresses' ? <AddressesScreen /> : null}
         {route.name === 'cart' ? <CartScreen /> : null}
-        {route.name === 'checkout' ? <CheckoutScreen /> : null}
+        {route.name === 'checkout' ? <CheckoutScreen variantIds={route.variantIds} /> : null}
         {route.name === 'order-success' ? (
           <OrderSuccessScreen order={route.order} replayed={route.replayed} />
         ) : null}
+        {route.name === 'notifications' ? <NotificationsScreen {...notifications} /> : null}
         {route.name === 'orders' ? <OrdersListScreen /> : null}
         {route.name === 'order-detail' ? <OrderDetailScreen orderId={route.orderId} /> : null}
-        {route.name === 'admin' ? <AdminWorkspaceScreen key={route.tab} initialTab={route.tab} /> : null}
+        {route.name === 'admin' ? <AdminWorkspaceScreen key={route.tab} initialTab={route.tab} catalogQuery={route.query} /> : null}
       </FadeSlideIn>
 
       {/* Thumb-friendly Bottom Navigation Bar on Mobile */}
@@ -433,6 +451,12 @@ export function AppShell(): React.ReactElement {
             }
             onPress={() => navigate({ name: 'catalog', view: 'products' })}
           />
+          {canUseCart ? <MobileBottomTab
+            glyph="%"
+            label="Mã giảm giá"
+            active={route.name === 'catalog' && route.view === 'offers'}
+            onPress={() => navigate({ name: 'catalog', view: 'offers' })}
+          /> : null}
           <MobileBottomTab
             glyph="☰"
             label={!user || user.role === 'CUSTOMER' ? 'Đơn hàng' : 'Quản trị'}
@@ -694,6 +718,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.accent,
   },
+  notificationButton: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 7, minHeight: 38, borderRadius: radius.md },
   utilityRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

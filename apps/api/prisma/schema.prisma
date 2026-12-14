@@ -111,8 +111,22 @@ model ProductVariant {
   cartItems     CartItem[]
   orderItems    OrderItem[]
 
+  offer         VariantOffer?
+
   @@index([productId])
   @@map("product_variants")
+}
+
+model VariantOffer {
+  variantId BigInt         @id @map("variant_id") @db.UnsignedBigInt
+  code      String         @unique @db.VarChar(24)
+  percent   Int
+  expiresAt DateTime       @map("expires_at") @db.DateTime(3)
+  maxUses   Int            @map("max_uses")
+  uses      Int            @default(0)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@map("variant_offers")
 }
 
 model ProductImage {

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ApiHttpException } from '../api-http.exception';
 import { lockCartOwner } from '../cart/cart.service';
+import { redeemVoucher } from '../catalog/redeem-voucher';
 import { InventoryService } from '../catalog/inventory.service';
 import { DatabaseService } from '../database/database.service';
 import { retryWriteTransaction } from '../database/transaction-retry';
@@ -26,7 +27,12 @@ export interface CheckoutInput extends Omit<
 }
 
 /** Băm ý định mua độc lập với thứ tự dòng hàng trong yêu cầu. */
-function fingerprintCheckout({ addressId, method, items }: CheckoutInput) {
+function fingerprintCheckout({
+  addressId,
+  method,
+  items,
+  voucherCode,
+}: CheckoutInput) {
   const sortedItems = [...items].sort((first, second) => {
     if (first.variantId < second.variantId) return -1;
     if (first.variantId > second.variantId) return 1;
@@ -40,6 +46,7 @@ function fingerprintCheckout({ addressId, method, items }: CheckoutInput) {
       quantity,
     ]),
   ];
+  if (voucherCode) intent.push(voucherCode);
   return createHash('sha256').update(JSON.stringify(intent)).digest('hex');
 }
 
@@ -91,10 +98,30 @@ export class CheckoutService {
             const replay = await this.findReplay(tx, input);
             if (replay) return replay;
 
-            const intent = await this.snapshots.validateIntent(tx, input);
+            const intent = await this.snapshots.validateIntent(tx, input, true);
             // Giành khóa ghi trên biến thể trước khi chèn dòng đơn có FK tới biến thể.
             await this.inventory.decrementForCheckout(tx, intent.items);
-            const order = await this.snapshots.persist(tx, input, intent);
+            const offer = input.voucherCode
+              ? await redeemVoucher(
+                  tx,
+                  input.voucherCode,
+                  intent.items.map(({ variantId }) => variantId),
+                )
+              : undefined;
+            const order = await this.snapshots.persist(
+              tx,
+              input,
+              intent,
+              offer,
+            );
+            await tx.cartItem.deleteMany({
+              where: {
+                cart: { userId: input.userId },
+                variantId: {
+                  in: intent.items.map(({ variantId }) => variantId),
+                },
+              },
+            });
             await this.inventory.recordCheckoutMovements(tx, order);
             const payment = await tx.paymentRecord.create({
               data: {

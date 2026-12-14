@@ -23,7 +23,7 @@ import {
 import { ApiClientError, EntityId, Product, Review, TryOnConfig, Variant } from '../../types/api';
 import { productAngleImages, productSpinFrames } from '../../utils/product-images';
 import { tryOnStatusMessage } from '../../utils/tryon-readiness';
-import { formatDateTime, formatVnd } from '../../utils/format';
+import { displayProductName, formatDateTime, formatVnd } from '../../utils/format';
 
 /** Product detail screen with rounded gallery thumbnails, tactile pill selectors, and smooth reveals. */
 export function ProductDetailScreen({
@@ -44,6 +44,7 @@ export function ProductDetailScreen({
   const [isNotFound, setIsNotFound] = useState<boolean>(false);
 
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [reviewPage, setReviewPage] = useState(1);
   const [reviewsTotal, setReviewsTotal] = useState<number>(0);
   const [reviewsLoading, setReviewsLoading] = useState<boolean>(true);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
@@ -123,12 +124,13 @@ export function ProductDetailScreen({
   }, [handleApiError, initialColor, initialVariantId, productId, rememberViewed]);
 
   /** Load public VISIBLE reviews independently from product detail. */
-  const loadReviews = useCallback(async () => {
+  const loadReviews = useCallback(async (page = 1) => {
     setReviewsLoading(true);
     setReviewsError(null);
     try {
-      const res = await fashionApi.listProductReviews(productId, 1, 20);
-      setReviews(res.items);
+      const res = await fashionApi.listProductReviews(productId, page, 20);
+      setReviews((old) => page === 1 ? res.items : [...old, ...res.items]);
+      setReviewPage(page);
       setReviewsTotal(res.total);
     } catch (err) {
       setReviewsError(handleApiError(err, 'Không thể tải danh sách đánh giá.'));
@@ -210,13 +212,6 @@ export function ProductDetailScreen({
   const isSizeAvailable = (sz: string): boolean => {
     if (!product) return false;
     return product.variants.some((v) => v.size === sz && v.stockQuantity > 0);
-  };
-
-  /** Check whether a color option has stock for the currently selected size. */
-  const isColorAvailableForSize = (clr: string): boolean => {
-    if (!product) return false;
-    const match = product.variants.find((v) => v.size === selectedSize && v.color === clr);
-    return Boolean(match && match.stockQuantity > 0);
   };
 
   /** Add selected variant to Customer cart; redirects Guest to login or reloads on OUT_OF_STOCK. */
@@ -349,7 +344,7 @@ export function ProductDetailScreen({
           {/* Right column: Variant matrix, stock, CTA, honest AI feature flag notice */}
           <View style={[styles.infoCol, isWide && { flex: 1.1 }]}>
             <Text style={[styles.productTitle, isCompact && styles.productTitleMobile]}>
-              {product.name}
+              {displayProductName(product.name)}
             </Text>
             <View style={styles.priceRow}>
               <Text style={styles.priceText}>
@@ -359,23 +354,23 @@ export function ProductDetailScreen({
                 <StatusBadge
                   label={
                     selectedVariant.stockQuantity > 0
-                      ? `Còn ${selectedVariant.stockQuantity} · SKU ${selectedVariant.sku}`
-                      : `Hết hàng · SKU ${selectedVariant.sku}`
+                      ? `Còn ${selectedVariant.stockQuantity} · Mã ${selectedVariant.sku}`
+                      : `Hết hàng · Mã ${selectedVariant.sku}`
                   }
-                  tone={selectedVariant.stockQuantity > 0 ? 'success' : 'danger'}
+                  tone={selectedVariant.stockQuantity === 0 ? 'danger' : selectedVariant.stockQuantity <= 5 ? 'warning' : 'success'}
                 />
               ) : (
-                <StatusBadge label="Tổ hợp size/màu chưa có" tone="warning" />
+                <StatusBadge label="Chưa có cỡ này cho màu đã chọn" tone="warning" />
               )}
             </View>
             {selectedVariant && demoOffer ? <View style={{ backgroundColor: '#faf2e8', borderRadius: radius.sm, padding: spacing.md, gap: 4 }}>
               <Text style={{ color: '#843b2d', fontWeight: '800' }}>
                 Ưu đãi demo {demoOffer.code} · −{demoOffer.percent}% · {formatVnd(demoOfferPrice(selectedVariant, demoOffer))}
               </Text>
-              <Text style={{ color: '#684e3f' }}>Giá minh họa cho màu và size đang chọn. Giỏ hàng tính giá niêm yết.</Text>
+              <Text style={{ color: '#684e3f' }}>Giá minh họa cho màu và cỡ đang chọn. Giỏ hàng tính giá niêm yết.</Text>
             </View> : null}
 
-            <Text style={styles.description}>{product.description}</Text>
+            <Text style={styles.description}>{product.description.replace(/ Hình ảnh kết xuất 3D dành cho catalog demo\./g, ' Ảnh minh họa sản phẩm.')}</Text>
             {product.material ? <Text style={styles.description}>Chất liệu · {product.material}</Text> : null}
             {product.careInstructions ? (
               <View style={styles.selectorBlock}>
@@ -451,18 +446,21 @@ export function ProductDetailScreen({
               <View style={styles.optionRow}>
                 {colorList.map((clr) => {
                   const active = selectedColor === clr;
-                  const exists = product.variants.some(
-                    (v) => v.size === selectedSize && v.color === clr,
-                  );
-                  const available = isColorAvailableForSize(clr);
+                  const variantsForColor = product.variants.filter(({ color }) => color === clr);
+                  const available = variantsForColor.some(({ stockQuantity }) => stockQuantity > 0);
+                  const variantForColor = variantsForColor.find(({ size, stockQuantity }) => size === selectedSize && stockQuantity > 0)
+                    ?? variantsForColor.find(({ stockQuantity }) => stockQuantity > 0)
+                    ?? variantsForColor.find(({ size }) => size === selectedSize)
+                    ?? variantsForColor[0];
                   return (
                     <Pressable
                       key={clr}
                       accessibilityRole="button"
                       accessibilityLabel={`Màu ${clr}`}
-                      disabled={!exists}
+                      accessibilityState={{ selected: active }}
                       onPress={() => {
                         setSelectedColor(clr);
+                        setSelectedSize(variantForColor.size);
                         setSelectedImageId(undefined);
                         setQuantity(1);
                       }}
@@ -470,7 +468,7 @@ export function ProductDetailScreen({
                         styles.optionBtn,
                         styles.colorOptionBtn,
                         active && styles.optionBtnActive,
-                        (!exists || !available) && styles.optionBtnOos,
+                        !available && styles.optionBtnOos,
                       ]}
                     >
                       <View
@@ -483,11 +481,11 @@ export function ProductDetailScreen({
                         style={[
                           styles.optionText,
                           active && styles.optionTextActive,
-                          (!exists || !available) && styles.optionTextOos,
+                          !available && styles.optionTextOos,
                         ]}
                       >
                         {clr}
-                        {!available && exists ? ' (Hết)' : ''}
+                        {!available ? ' (Hết hàng)' : ''}
                       </Text>
                     </Pressable>
                   );
@@ -612,10 +610,24 @@ export function ProductDetailScreen({
                   <Text style={styles.reviewContent}>{rev.content}</Text>
                 </View>
               ))}
+              {reviews.length < reviewsTotal ? <EditorialButton label="Xem thêm đánh giá" variant="secondary" compact
+                onPress={() => void loadReviews(reviewPage + 1)} /> : null}
             </View>
           )}
         </View>
       </FadeSlideIn>
+      {product.slug.startsWith('demo-fashion-') ? <View style={styles.reviewsPanel}>
+        <Text style={styles.sectionTitle}>Đánh giá mẫu</Text>
+        <Text style={styles.reviewDate}>Nội dung minh họa cách hiển thị đánh giá.</Text>
+        {[
+          { stars: 5, content: 'Màu gần với ảnh. Mình chọn cỡ theo bảng số đo và thấy vừa.' },
+          { stars: 4, content: 'Đường may gọn, chất vải dễ chịu. Mình thích mặc rộng nên chọn lớn hơn một cỡ.' },
+          { stars: 4, content: 'Mẫu dễ phối với đồ có sẵn. Nên xem kỹ ảnh các góc trước khi chọn màu.' },
+        ].map(({ stars, content }) => <View key={content} style={styles.reviewItem}>
+          <Text style={styles.reviewStars}>{'★'.repeat(stars)}{'☆'.repeat(5 - stars)} ({stars}/5)</Text>
+          <Text style={styles.reviewContent}>{content}</Text>
+        </View>)}
+      </View> : null}
       {related.length ? (
         <View style={styles.reviewsPanel}>
           <Text style={styles.sectionTitle}>Sản phẩm cùng danh mục</Text>

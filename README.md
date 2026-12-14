@@ -1,4 +1,4 @@
-# SOI Atelier
+# NS
 
 Cửa hàng thời trang một nhà bán với Customer và Admin. Expo phục vụ Web, Android và iOS. NestJS quản lý API và phiên truy cập. MySQL InnoDB lưu danh mục, kho, giỏ và đơn hàng. FastAPI chạy thử đồ FASHN VTON v1.5 trên GPU riêng.
 
@@ -23,6 +23,12 @@ EXPO_PUBLIC_USE_MOCK=false EXPO_PUBLIC_API_BASE_URL=http://localhost:3000/api/v1
 
 Truy cập [http://localhost:8081](http://localhost:8081). Trên thiết bị thật, cấu hình host LAN cho API và dùng địa chỉ LAN thay cho localhost. Xem [cách tạo, tải ảnh, xuất bản và kiểm tra mặt hàng](docs/11-WEB-CATALOG.md).
 
+## Mã giảm giá trong môi trường phát triển
+
+Sau khi áp dụng migration và chạy API, quản trị viên có thể tạo mã trong mục **Sản phẩm & danh mục → Biến thể, tồn kho và mã giảm giá**. Khách xem mã tại mục **Mã giảm giá** và dùng với đúng màu, cỡ khi đặt đơn.
+
+Để tạo sáu mã thử cho các sản phẩm mẫu đã có, chạy `node --env-file=.env samples/catalog-demo/import.mjs --offers-only`. Lệnh chỉ dùng cho cơ sở dữ liệu phát triển, bỏ qua những mã hoặc biến thể đã được gắn ưu đãi. Dùng `--colors-only` để bổ sung ảnh và biến thể màu của quần bò ống rộng và áo sơ mi ca rô đã có trong bộ mẫu.
+
 ## Trợ lý mua sắm và vận hành demo
 
 Xem [cách bật Groq, ghim địa chỉ và tải ảnh nhiều góc](docs/12-TRO-LY-VA-VAN-HANH-DEMO.md). Nếu bổ sung thanh toán online ở giai đoạn sau, xem [hướng dẫn VNPay sandbox](docs/13-VNPAY-SANDBOX.md).
@@ -39,7 +45,7 @@ Khi worker đã sẵn sàng, bật `TRYON_ENABLED=true` và đặt `AI_SERVICE_U
 
 - Dùng MySQL có backup, chạy `prisma migrate deploy` qua một tiến trình triển khai và kiểm tra `db:status` trước khi phát hành. Dùng dữ liệu seed cho môi trường dev/test.
 - Build API với `npm run build -w @fashioncommerce/api`. Đặt `NODE_ENV=production`, URL database và bí mật qua môi trường triển khai. Khởi động bằng `npm run start -w @fashioncommerce/api`.
-- Build Web với `npm exec -w @fashioncommerce/mobile -- expo export --platform web`. Phục vụ bản build qua HTTPS, proxy cùng origin từ `/api/v1` tới NestJS và dùng `AUTH_WEB_ORIGIN` đúng domain. Đặt URL HTTPS tuyệt đối khi build native.
+- Build Web với `npm exec -w @fashioncommerce/mobile -- expo export --platform web`. Phục vụ bản build qua HTTPS, proxy cùng origin từ `/api/v1` tới NestJS và dùng `AUTH_WEB_ORIGIN` đúng domain. Đặt URL HTTPS tuyệt đối khi build native. Với các đường dẫn trang web như `/san-pham/123` hoặc `/ho-so`, máy chủ tĩnh trả `index.html` khi đường dẫn không trỏ tới tệp; giữ proxy `/api/v1` riêng.
 - Lưu ảnh catalog trong volume bền vững. Dành volume hoặc thư mục riêng chỉ API truy cập cho ảnh thử đồ. Cấu hình quyền thư mục, TLS nội bộ, dung lượng request, token worker, thời hạn ảnh và kiểm tra health.
 - Giữ một tiến trình NestJS cho trạng thái hàng đợi hiện tại và một worker trên mỗi GPU. Job đang chạy mất khi API khởi động lại. Dùng queue bền vững, storage private dùng chung và hạn mức tập trung trước khi mở rộng nhiều replica.
 - Bật AI sau khi đã chạy thử ảnh thực trên GPU, đo thời gian xử lý và kiểm tra thao tác xóa. Cửa hàng có thể chạy với `TRYON_ENABLED=false` khi worker chưa sẵn sàng.

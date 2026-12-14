@@ -17,10 +17,14 @@ type ThreadReply = Omit<ShopAssistantReply, 'source'> & {
   source?: ShopAssistantReply['source'];
   destination?: ShopDestination;
   adding?: boolean;
+  shownOnCatalog?: boolean;
   login?: boolean;
 };
 
-export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) {
+export function ShopAssistantScreen({ onNavigate, onCatalogShown }: {
+  onNavigate: () => void;
+  onCatalogShown: (message: string) => void;
+}) {
   const { user, navigate, handleApiError } = useApp();
   const [question, setQuestion] = useState('');
   const [conversations, setConversations] = useState<Array<{ id: number; question: string; answer: ThreadReply }>>([]);
@@ -47,7 +51,15 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
     try {
       const intent = shoppingIntent(text);
       let answer: ThreadReply;
-      if (!isCustomer && (intent.type === 'add' || (intent.type === 'address' && intent.scope === 'saved'))) {
+      let resultsRoute: AppRoute | undefined;
+      if (intent.type === 'collection') {
+        const seasonLabel = intent.season === 'winter' ? 'mùa đông' : 'mùa hè';
+        const audienceLabel = intent.audience === 'MEN' ? ' cho nam'
+          : intent.audience === 'WOMEN' ? ' cho nữ' : intent.audience ? ' cho cả nam và nữ' : '';
+        answer = { reply: `Mình đã hiển thị sản phẩm ${seasonLabel}${audienceLabel} nha.`, products: [] };
+        catalogContext.current = seasonLabel + audienceLabel;
+        resultsRoute = { name: 'catalog', view: 'products', season: intent.season, audience: intent.audience };
+      } else if (!isCustomer && (intent.type === 'add' || (intent.type === 'address' && intent.scope === 'saved'))) {
         answer = { reply: 'Đăng nhập để dùng giỏ hàng và xem địa chỉ đã lưu.', products: [], login: true };
       } else if (intent.type === 'address') {
         if (intent.scope === 'location') {
@@ -85,7 +97,7 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
         if (selection.fromHistory) {
           answer = {
             reply: selection.products.length
-              ? 'Chọn đúng size và màu rồi xác nhận thêm món vào giỏ.'
+              ? 'Chọn đúng cỡ và màu rồi xác nhận thêm món vào giỏ.'
               : 'Mình chưa xác định được món đó. Hãy hỏi tìm sản phẩm hoặc chọn số món trong kết quả gần nhất.',
             products: selection.products,
             adding: true,
@@ -95,17 +107,33 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
           if (match.context) catalogContext.current = match.context;
           answer = match.products.length ? {
             ...match,
-            reply: 'Mình tìm được các món dưới đây. Chọn đúng size và màu rồi xác nhận thêm vào giỏ.',
+            reply: 'Mình tìm được các món dưới đây. Chọn đúng cỡ và màu rồi xác nhận thêm vào giỏ.',
             adding: true,
           } : match;
         }
       } else {
         answer = await fashionApi.askShoppingAssistant(text, catalogContext.current, !isCustomer);
         if (answer.context) catalogContext.current = answer.context;
+        if (answer.products.length) {
+          const assistantPicks = answer.products.map(({ id, variants }) => ({
+            productId: id,
+            variantIds: variants.map(({ id: variantId }) => variantId),
+          }));
+          answer = {
+            ...answer,
+            reply: 'Mình đã hiển thị các sản phẩm phù hợp trên trang nha.',
+            shownOnCatalog: true,
+          };
+          resultsRoute = { name: 'catalog', view: 'products', assistantPicks };
+        }
       }
       const id = nextId.current++;
       setConversations((current) => [...current.slice(-7), { id, question: text, answer }]);
       setQuestion('');
+      if (resultsRoute) {
+        navigate(resultsRoute);
+        onCatalogShown(answer.reply);
+      }
     } catch (err) {
       setError(handleApiError(err, 'Không gửi được câu hỏi. Thử lại sau.'));
     } finally {
@@ -131,14 +159,12 @@ export function ShopAssistantScreen({ onNavigate }: { onNavigate: () => void }) 
             <View style={styles.outgoing}><Text style={styles.question}>{prompt}</Text></View>
             <View style={styles.incoming}>
               <Text accessibilityLiveRegion="polite">{answer.reply}</Text>
-              {answer.source ? <Text style={styles.hint}>
-                {answer.source === 'groq' ? 'Groq · Dữ liệu cửa hàng' : 'Tra cứu catalog'}
-              </Text> : null}
+
               {answer.login ? <EditorialButton label="Đăng nhập" compact onPress={() => open({ name: 'auth', mode: 'login' })} /> : null}
               {destination ? (
                 <EditorialButton label={destination.label} compact variant="secondary" onPress={() => open(destination.route)} />
               ) : null}
-              {answer.products.map((product, index) => (
+              {!answer.shownOnCatalog && answer.products.map((product, index) => (
                 <ChatProductCard key={product.id} product={product} position={index + 1}
                   startExpanded={Boolean(answer.adding)} open={open} isCustomer={isCustomer} />
               ))}
@@ -215,10 +241,10 @@ function ChatProductCard({ product, position, startExpanded, open, isCustomer }:
       </View>
       {expanded && variants.length ? (
         <View style={{ gap: spacing.xs }}>
-          <Text style={styles.hint}>Chọn màu và size</Text>
+          <Text style={styles.hint}>Chọn màu và cỡ</Text>
           <View style={styles.actions}>
             {variants.map((variant) => (
-              <EditorialButton key={variant.id} label={`${variant.color} · Size ${variant.size}`}
+              <EditorialButton key={variant.id} label={`${variant.color} · Cỡ ${variant.size}`}
                 disabled={busy} compact variant={variant.id === selectedId ? 'primary' : 'secondary'}
                 onPress={() => { setSelectedId(variant.id); setError(''); }} />
             ))}
@@ -226,7 +252,7 @@ function ChatProductCard({ product, position, startExpanded, open, isCustomer }:
           {selected ? <Text style={styles.hint}>{formatVnd(selected.price)} · 1 món</Text> : null}
           {added ? (
             <>
-              <Text accessibilityLiveRegion="polite">Đã thêm 1 món {selected?.color}, size {selected?.size} vào giỏ.</Text>
+              <Text accessibilityLiveRegion="polite">Đã thêm 1 món {selected?.color}, cỡ {selected?.size} vào giỏ.</Text>
               <EditorialButton label="Mở giỏ hàng" compact variant="secondary" onPress={() => open({ name: 'cart' })} />
             </>
           ) : (

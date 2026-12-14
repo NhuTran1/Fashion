@@ -85,7 +85,26 @@ export class OrdersService {
           include: ORDER_WITH_PAYMENT,
         });
         if (!order) throw new NotFoundException();
-        return savedOrderResponse(order);
+        const response = savedOrderResponse(order);
+        if (where.userId === undefined || order.status !== 'DELIVERED')
+          return response;
+        const reviews = await tx.review.findMany({
+          where: {
+            userId: where.userId,
+            orderItemId: { in: order.items.map(({ id }) => id) },
+          },
+          select: { orderItemId: true },
+        });
+        const reviewed = new Set(
+          reviews.map(({ orderItemId }) => String(orderItemId)),
+        );
+        return {
+          ...response,
+          items: response.items.map((item) => ({
+            ...item,
+            reviewed: reviewed.has(item.id),
+          })),
+        };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );

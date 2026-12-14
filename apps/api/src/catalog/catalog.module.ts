@@ -1,3 +1,4 @@
+import { AdminOffersController, OffersController } from './offers.controller';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { DatabaseModule } from '../database/database.module';
@@ -28,6 +29,8 @@ import { GroqService } from './groq.service';
   imports: [DatabaseModule, AuthModule],
   controllers: [
     CatalogController,
+    OffersController,
+    AdminOffersController,
     PublicCategoriesController,
     AdminCatalogController,
     InventoryController,

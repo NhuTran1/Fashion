@@ -294,7 +294,7 @@ export function LiveTryOnCapture({ videoRef, mirror, canCapture, signedIn, onRet
               <label>
                 Trang phục gửi cho AI{' '}
                 <select value={product ? variantId : ''} disabled={phase !== null || pending || !!result} onChange={(event) => setVariantId(event.currentTarget.value)}>
-                  <option value="">Chọn trang phục từ catalog</option>
+                  <option value="">Chọn trang phục từ cửa hàng</option>
                   {choices.map((item) => (
                     <optgroup key={item.id} label={item.name}>
                       {item.variants.map((variant) => (

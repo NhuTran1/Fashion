@@ -1,3 +1,4 @@
+import { listPublicOffers } from './offers.controller';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { Prisma } from '../generated/prisma/client';
@@ -108,6 +109,28 @@ function recognizedWords(input: string) {
   });
 }
 
+/** Chỉ gợi ý đồ giữ ấm khi dữ liệu cửa hàng mô tả chất liệu hoặc kết cấu phù hợp. */
+function winterReason(product: {
+  name: string;
+  material: string | null;
+  description: string;
+}) {
+  const { name, material, description } = product;
+  if (hasTerm(name, 'ao khoac phao') || hasTerm(description, 'chan bong'))
+    return 'có lớp chần giữ ấm';
+  if (
+    ['lot long', 'lot ni', 'giu am'].some((term) => hasTerm(description, term))
+  )
+    return 'được mô tả là đồ giữ ấm';
+  if (
+    ['len', 'ni'].some(
+      (term) => hasTerm(material ?? '', term) || hasTerm(name, term),
+    )
+  )
+    return 'có chất vải phù hợp để mặc khi trời lạnh';
+  return undefined;
+}
+
 /** Phân biệt từ chỉ người mặc với các từ đồng âm sau khi bỏ dấu. */
 function requestedAudience(
   message: string,
@@ -142,7 +165,11 @@ function requestedAudience(
   return men === women ? undefined : men ? 'MEN' : 'WOMEN';
 }
 
-const AUDIENCE_LABEL = { MEN: 'nam', WOMEN: 'nữ', UNISEX: 'unisex' } as const;
+const AUDIENCE_LABEL = {
+  MEN: 'nam',
+  WOMEN: 'nữ',
+  UNISEX: 'cho cả nam và nữ',
+} as const;
 
 /** Đọc ngân sách VND từ cách nói phổ biến trong phần tư vấn. */
 function budgetLimit(message: string): number | undefined {
@@ -243,6 +270,20 @@ export class ShopAssistantService {
         source: 'catalog',
       };
     }
+    if (/giam gia|khuyen mai|uu dai|voucher|ma giam|co ma nao/.test(question)) {
+      const offers = await listPublicOffers(this.database.client);
+      const codes = offers
+        .slice(0, 3)
+        .map(({ code, percent }) => `${code} giảm ${percent}%`)
+        .join(', ');
+      return {
+        reply: codes
+          ? `Mã đang có: ${codes}. Mở mục Mã giảm giá để xem sản phẩm, màu và cỡ áp dụng.`
+          : 'Hiện chưa có mã giảm giá dùng được. Bạn có thể kiểm tra lại trong mục Mã giảm giá.',
+        products: [],
+        source: 'catalog',
+      };
+    }
     if (hasTerm(raw, 'dia chi') && !hasTerm(raw, 'don hang')) {
       return {
         reply:
@@ -254,11 +295,11 @@ export class ShopAssistantService {
     if (/doi tra|hoan tien|tra hang|doi size|doi hang/.test(question))
       return {
         reply:
-          'Mở Đơn hàng, chọn đơn đã giao rồi vào Đổi trả sau khi giao. Chọn món cần đổi hoặc trả, ghi lý do và size muốn đổi nếu có. Cửa hàng sẽ xem xét yêu cầu.',
+          'Mở Đơn hàng, chọn đơn đã giao rồi vào Đổi trả sau khi giao. Chọn món cần đổi hoặc trả, ghi lý do và cỡ muốn đổi nếu có. Cửa hàng sẽ xem xét yêu cầu.',
         products: [],
         source: 'catalog',
       };
-    if (/tra cuu|don hang|ma don/.test(question))
+    if (/don hang|ma don/.test(question))
       return {
         reply:
           'Hãy mở Đơn hàng sau khi đăng nhập để xem các đơn thuộc tài khoản của bạn.',
@@ -268,7 +309,7 @@ export class ShopAssistantService {
     if (/thanh toan|van chuyen|giao hang|phi ship/.test(question))
       return {
         reply:
-          'Bản demo hỗ trợ đặt hàng COD. Sau khi chọn địa chỉ, bạn có thể kiểm tra tổng dự kiến trên trang thanh toán.',
+          'Cửa hàng hỗ trợ trả tiền khi nhận hàng. Sau khi chọn địa chỉ, bạn có thể kiểm tra tổng dự kiến trên trang thanh toán.',
         products: [],
         source: 'catalog',
       };
@@ -276,7 +317,7 @@ export class ShopAssistantService {
     if (/^(?:xin chao|chao ban|chao|hello|hi)[!. ]*$/.test(question.trim())) {
       return {
         reply:
-          'Chào bạn! Mình có thể tìm đồ theo dịp, màu, size và ngân sách. Bạn đang tìm món gì?',
+          'Chào bạn! Mình có thể tìm đồ theo dịp, màu, cỡ và ngân sách. Bạn đang tìm món gì?',
         products: [],
         source: 'catalog',
       };
@@ -335,6 +376,11 @@ export class ShopAssistantService {
     const garmentTerms = words
       .map(([term]) => term)
       .filter((term) => GARMENTS.has(term));
+    const winter =
+      hasTerm(raw, 'mua dong') ||
+      hasTerm(raw, 'troi lanh') ||
+      hasTerm(raw, 'giu am') ||
+      (!hasTerm(raw, 'mua he') && followUp && hasTerm(previous!, 'mua dong'));
     const wardrobe = garmentTerms.filter(
       (term) =>
         !garmentTerms.some(
@@ -365,12 +411,14 @@ export class ShopAssistantService {
         .map(([, label]) => label),
       audience && 'cho ' + AUDIENCE_LABEL[audience],
       outing ? 'đi chơi' : office ? 'công sở' : undefined,
+      winter && 'mùa đông',
       maximum === undefined ? undefined : 'dưới ' + maximum + ' VND',
       requestedSize && 'size ' + requestedSize,
     ]
       .filter(Boolean)
       .join(', ');
     if (
+      !winter &&
       !words.length &&
       !audience &&
       !outing &&
@@ -380,7 +428,7 @@ export class ShopAssistantService {
     ) {
       return {
         reply:
-          'Bạn muốn tìm áo, quần hay váy? Có thể kèm màu, chất liệu và ngân sách, ví dụ “áo sơ mi trắng dưới 400 nghìn”.',
+          'Mình chưa xác định được món bạn muốn tìm. Bạn muốn tìm áo, quần hay váy? Hãy thêm màu, chất liệu hoặc ngân sách, ví dụ “áo sơ mi trắng dưới 400 nghìn”. Với một câu hỏi khác về đơn hàng, giao hàng hoặc giảm giá, hãy nêu rõ chủ đề.',
         products: [],
         source: 'catalog',
       };
@@ -407,7 +455,12 @@ export class ShopAssistantService {
           .replace(/^tìm /, '')
           .replace(/^áo (?=sơ mi|khoác)/, '');
         return GARMENTS.has(term)
-          ? [{ name: { contains: token } }]
+          ? [
+              { name: { contains: token } },
+              ...(['jean', 'jeans'].includes(term)
+                ? [{ name: { contains: 'quần bò' } }]
+                : []),
+            ]
           : [
               { name: { contains: token } },
               { material: { contains: token } },
@@ -441,11 +494,17 @@ export class ShopAssistantService {
         const description = `${product.name} ${product.material ?? ''} ${product.description}`;
         return (
           product.variants.length &&
+          (!winter || winterReason(product)) &&
           (audience !== 'MEN' ||
             wardrobe.some((term) => term === 'vay' || term === 'dam') ||
             (!hasTerm(product.name, 'vay') && !hasTerm(product.name, 'dam'))) &&
           (!wardrobe.length ||
-            wardrobe.some((term) => hasTerm(product.name, term))) &&
+            wardrobe.some(
+              (term) =>
+                hasTerm(product.name, term) ||
+                (['jean', 'jeans'].includes(term) &&
+                  hasTerm(product.name, 'quan bo')),
+            )) &&
           fabrics.every((term) => hasTerm(description, term))
         );
       });
@@ -466,14 +525,27 @@ export class ShopAssistantService {
     if (!matches.length) {
       return {
         context,
-        reply: requestedSize
-          ? 'Chưa tìm thấy size ' +
-            requestedSize +
-            ' còn hàng và khớp các yêu cầu. Bạn có thể đổi size hoặc nới bộ lọc.'
-          : audience
-            ? `Chưa có sản phẩm ${AUDIENCE_LABEL[audience]} phù hợp với yêu cầu và còn hàng. Bạn có thể đổi màu, kiểu hoặc ngân sách.`
-            : 'Chưa tìm thấy sản phẩm còn hàng khớp yêu cầu. Bạn có thể đổi màu, chất liệu hoặc tăng ngân sách.',
+        reply: winter
+          ? 'Chưa có mẫu giữ ấm còn hàng khớp các lựa chọn này. Bạn có thể thử màu khác, bỏ bớt điều kiện hoặc tăng ngân sách.'
+          : requestedSize
+            ? 'Chưa tìm thấy cỡ ' +
+              requestedSize +
+              ' còn hàng và khớp các yêu cầu. Bạn có thể đổi cỡ hoặc nới bộ lọc.'
+            : audience
+              ? `Chưa có sản phẩm ${AUDIENCE_LABEL[audience]} phù hợp với yêu cầu và còn hàng. Bạn có thể đổi màu, kiểu hoặc ngân sách.`
+              : 'Chưa tìm thấy sản phẩm còn hàng khớp yêu cầu. Bạn có thể đổi màu, chất liệu hoặc tăng ngân sách.',
         products: [],
+        source: 'catalog',
+      };
+    }
+    if (winter) {
+      const warm = matches.slice(0, 3);
+      return {
+        context,
+        reply: warm
+          .map((product) => `${product.name} ${winterReason(product)}.`)
+          .join(' '),
+        products: warm.map((product) => catalogProduct(product)),
         source: 'catalog',
       };
     }

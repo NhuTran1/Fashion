@@ -5,7 +5,7 @@ import { useApp } from '../state/AppContext';
 import { colors, radius, shadows, spacing, typography } from '../theme/tokens';
 
 export function ShopChatDock({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
-  const { user } = useApp();
+  const { user, showToast } = useApp();
   const { width, height } = useWindowDimensions();
   const compact = width < 768;
   const webTrigger = useRef<React.ComponentRef<typeof Pressable>>(null);
@@ -31,14 +31,22 @@ export function ShopChatDock({ open, setOpen }: { open: boolean; setOpen: (open:
       ]}>
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Trợ lý SỞI</Text>
-            <Text style={styles.headerHint}>Tư vấn từ catalog cửa hàng</Text>
+            <Text style={styles.title}>Trợ lý NS</Text>
+            <Text style={styles.headerHint}>Tư vấn từ danh mục cửa hàng</Text>
           </View>
           <Pressable accessibilityLabel="Đóng khung chat" accessibilityRole="button" style={styles.close} onPress={() => setOpen(false)}>
             <Text style={styles.closeText}>×</Text>
           </Pressable>
         </View>
-        <ShopAssistantScreen key={user?.id ?? 'guest'} onNavigate={() => setOpen(false)} />
+        <ShopAssistantScreen
+          key={user?.id ?? 'guest'}
+          onNavigate={() => setOpen(false)}
+          onCatalogShown={(message) => {
+            if (!compact) return;
+            setOpen(false);
+            showToast('info', message);
+          }}
+        />
       </View>
       <Pressable ref={webTrigger} accessibilityLabel={open ? 'Thu gọn tư vấn' : 'Mở chat tư vấn'}
         accessibilityRole="button" accessibilityState={{ expanded: open }} style={[styles.trigger, shadows.soft]}

@@ -12,6 +12,7 @@ import {
 import { useApp } from '../../state/AppContext';
 import { colors, radius, shadows, spacing, typography } from '../../theme/tokens';
 import { Address, AddressParts, DeliveryPoint, EntityId, StoreLocation } from '../../types/api';
+import { getRoleLabel } from '../../utils/format';
 import { deliveryDistanceKm, formatDistance } from '../../utils/delivery';
 
 /** Authenticated user profile screen supporting getMe and logout (M1-09). */
@@ -48,65 +49,43 @@ export function ProfileScreen(): React.ReactElement {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <FadeSlideIn distance={14}>
-        <View style={[styles.card, shadows.card]}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.title}>Hồ sơ tài khoản</Text>
-            <StatusBadge label={user.role} tone={user.role === 'CUSTOMER' ? 'success' : 'accent'} />
+    <ScrollView style={styles.container} contentContainerStyle={[styles.content, styles.profilePage]}>
+      <Text style={styles.title}>Hồ sơ tài khoản</Text>
+      <View style={styles.profileGrid}>
+        <View style={[styles.card, styles.profileIdentity, shadows.card]}>
+          <View style={styles.avatar}><Text style={styles.avatarText}>{user.email.charAt(0).toLocaleUpperCase('vi')}</Text></View>
+          <Text style={styles.profileEmail}>{user.email}</Text>
+          <View style={styles.profileBadges}>
+            <StatusBadge label={getRoleLabel(user.role)} tone="accent" />
+            <StatusBadge label={user.status === 'ACTIVE' ? 'Đang hoạt động' : 'Đã khóa'}
+              tone={user.status === 'ACTIVE' ? 'success' : 'danger'} />
           </View>
-          <View style={styles.infoGrid}>
-            <Text style={styles.metaLabel}>ID tài khoản</Text>
-            <Text style={styles.metaValue}>#{user.id}</Text>
-            <Text style={styles.metaLabel}>Email</Text>
-            <Text style={styles.metaValue}>{user.email}</Text>
-            <Text style={styles.metaLabel}>Trạng thái</Text>
-            <StatusBadge label={user.status} tone={user.status === 'ACTIVE' ? 'success' : 'danger'} />
-            {user.role === 'STAFF' && user.permissions ? (
-              <>
-                <Text style={styles.metaLabel}>Quyền Staff MVP B</Text>
-                <Text style={styles.metaValue}>
-                  {user.permissions.join(', ') || 'Chưa cấp quyền'}
-                </Text>
-              </>
-            ) : null}
-          </View>
-
-          {error ? <Text style={styles.errorText}>{error}</Text> : null}
-
-          <View style={styles.actionsCol}>
-            {user.role === 'CUSTOMER' ? (
-              <>
-                {!fashionApi.isMockMode() ? (
-                  <EditorialButton label="Sản phẩm yêu thích" variant="secondary"
-                    onPress={() => navigate({ name: 'wishlist' })} />
-                ) : null}
-                <EditorialButton
-                  label="Sổ địa chỉ giao hàng"
-                  variant="secondary"
-                  onPress={() => navigate({ name: 'addresses' })}
-                />
-                <EditorialButton
-                  label="Đơn hàng của tôi"
-                  variant="secondary"
-                  onPress={() => navigate({ name: 'orders' })}
-                />
-              </>
-            ) : (
-              <EditorialButton
-                label="Mở khu vực quản trị"
-                onPress={() => navigate({ name: 'admin', tab: 'orders' })}
-              />
-            )}
-            <EditorialButton
-              label="Đăng xuất"
-              variant="danger"
-              loading={loggingOut}
-              onPress={() => void handleLogout()}
-            />
+          {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
+          <View style={{ alignSelf: 'flex-start' }}>
+            <EditorialButton label="Đăng xuất" variant="secondary" compact loading={loggingOut} onPress={() => void handleLogout()} />
           </View>
         </View>
-      </FadeSlideIn>
+        <View style={[styles.card, styles.profileLinks, shadows.card]}>
+          <Text style={styles.formHeading}>{user.role === 'CUSTOMER' ? 'Mua sắm và giao hàng' : 'Công cụ quản trị'}</Text>
+          {(user.role === 'CUSTOMER' ? ([
+            { label: 'Đơn hàng của tôi', hint: 'Theo dõi giao hàng, mua lại và đổi trả', route: { name: 'orders' } },
+            { label: 'Sổ địa chỉ giao hàng', hint: 'Chọn hoặc chỉnh địa chỉ nhận hàng', route: { name: 'addresses' } },
+            ...(!fashionApi.isMockMode() ? [{ label: 'Sản phẩm yêu thích', hint: 'Xem lại các món đã lưu', route: { name: 'wishlist' as const } }] : []),
+            { label: 'Thông báo', hint: 'Xem cập nhật đơn hàng gần đây', route: { name: 'notifications' } },
+          ] as const) : [
+            { label: 'Mở khu vực quản trị', hint: 'Theo dõi và xử lý đơn hàng', route: { name: 'admin', tab: 'orders' } } as const,
+          ]).map(({ label, hint, route }) => (
+            <Pressable key={label} accessibilityRole="button" accessibilityLabel={label}
+              onPress={() => navigate(route)} style={({ pressed }) => [styles.profileLink, pressed && { backgroundColor: colors.accentSoft }]}>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={styles.metaValue}>{label}</Text>
+                <Text style={styles.profileHint}>{hint}</Text>
+              </View>
+              <Text style={styles.profileChevron}>›</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
     </ScrollView>
   );
 }
@@ -279,7 +258,7 @@ export function AddressesScreen(): React.ReactElement {
       <View style={styles.pagePad}>
         <StateCard
           kind="error"
-          title="Cần tài khoản Customer"
+          title="Bạn cần tài khoản khách hàng"
           message="Vui lòng đăng nhập bằng tài khoản Khách hàng để quản lý địa chỉ."
           actionLabel="Đăng nhập"
           onAction={() => navigate({ name: 'auth', mode: 'login' })}
@@ -479,7 +458,19 @@ const styles = StyleSheet.create({
   infoGrid: { gap: spacing.xs },
   metaLabel: { fontFamily: typography.sans, fontSize: 12, color: colors.muted, marginTop: 6 },
   metaValue: { fontFamily: typography.sans, fontSize: 15, color: colors.ink, fontWeight: '500' },
-  actionsCol: { gap: spacing.sm, marginTop: spacing.sm },
+  profilePage: { maxWidth: 1030 },
+  profileGrid: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: spacing.md },
+  profileIdentity: { flexGrow: 1, flexBasis: 285, padding: spacing.lg },
+  profileLinks: { flexGrow: 2, flexBasis: 385, padding: spacing.lg, gap: spacing.sm },
+  avatar: { width: 52, height: 52, backgroundColor: colors.accentSoft, borderRadius: 26,
+    alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: colors.accentDark, fontSize: 22, fontWeight: '800' },
+  profileEmail: { fontSize: 18, fontWeight: '700', color: colors.ink, flexShrink: 1 },
+  profileBadges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  profileLink: { paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, minHeight: 54,
+    flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: colors.border },
+  profileHint: { color: colors.muted, fontSize: 13 },
+  profileChevron: { color: colors.accent, fontSize: 23, marginLeft: spacing.sm },
   errorText: { fontFamily: typography.sans, fontSize: 13, color: colors.danger },
   list: { gap: spacing.md },
   addressCard: {

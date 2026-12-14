@@ -1,3 +1,4 @@
+import { demoOfferPrice, readDemoOffers } from './demoMerchandising';
 import {
   AccountStatusInput,
   Address,
@@ -321,7 +322,7 @@ class MockFashionServer {
       .sort((a, b) => Number(a.variantId) - Number(b.variantId))
       .map((i) => `${i.variantId}:${i.quantity}`)
       .join('|');
-    return `${input.addressId}|${input.method}|${normalizedItems}`;
+    return `${input.addressId}|${input.method}|${normalizedItems}|${input.voucherCode ?? ""}`;
   }
 
   /** Public customer registration (operationId: registerCustomer). Never creates Admin/Staff. */
@@ -516,6 +517,11 @@ class MockFashionServer {
       const text = [product.name, product.slug, product.description, product.material ?? '', ...product.variants.map(({ sku }) => sku)];
       if (!terms.every((term) => text.some((value) => catalogText(value).includes(term)))) return false;
       if (params.categoryId && product.categoryId !== params.categoryId) return false;
+      if (params.season) {
+        const slug = this.db.categories.find(({ id }) => id === product.categoryId)?.slug ?? '';
+        const group = params.season === 'winter' ? ['ao-khoac-ao-len'] : ['ao-thun-polo', 'vay-va-dam', 'ao-so-mi-ao-thun', 'ao-so-mi'];
+        if (!group.includes(slug) || (params.season === 'summer' && product.slug.includes('long-sleeve'))) return false;
+      }
       if (params.audience && product.targetAudience !== params.audience) return false;
       if (params.material && !catalogText(product.material ?? '').includes(catalogText(params.material))) return false;
       if (!params.minRating) return true;
@@ -536,7 +542,17 @@ class MockFashionServer {
       .filter((product) => product.variants.length > 0);
 
     const sort = params.sort ?? 'NEWEST';
+    const sales = new Map<EntityId, number>();
+    if (sort === 'POPULAR') {
+      for (const order of this.db.orders.filter(({ status }) => status === 'DELIVERED')) {
+        for (const line of order.items) {
+          const product = this.findVariant(line.variantId)?.product;
+          if (product) sales.set(product.id, (sales.get(product.id) ?? 0) + line.quantity);
+        }
+      }
+    }
     filtered.sort((a, b) => {
+      if (sort === 'POPULAR') return (sales.get(b.id) ?? 0) - (sales.get(a.id) ?? 0) || Number(b.id) - Number(a.id);
       if (sort === 'PRICE_ASC') {
         const diff = toMinorUnits(getLowestActivePrice(a)) - toMinorUnits(getLowestActivePrice(b));
         return diff !== 0 ? diff : Number(a.id) - Number(b.id);
@@ -729,20 +745,22 @@ class MockFashionServer {
     if (cart.length === 0) {
       throw this.fail(409, 'CART_CHANGED', 'Giỏ hàng đang trống hoặc đã thay đổi.');
     }
-    const cartFingerprint = [...cart]
-      .sort((a, b) => Number(a.variantId) - Number(b.variantId))
-      .map((i) => `${i.variantId}:${i.quantity}`)
-      .join('|');
-    const reqItemsFingerprint = [...input.items]
-      .sort((a, b) => Number(a.variantId) - Number(b.variantId))
-      .map((i) => `${i.variantId}:${i.quantity}`)
-      .join('|');
-    if (cartFingerprint !== reqItemsFingerprint) {
+    const selected = new Set(input.items.map(({ variantId }) => variantId));
+    const quantities = new Map(cart.map(({ variantId, quantity }) => [variantId, quantity]));
+    if (!selected.size || selected.size !== input.items.length ||
+      input.items.some(({ variantId, quantity }) => quantities.get(variantId) !== quantity)) {
       throw this.fail(
         409,
         'CART_CHANGED',
         'Giỏ hàng đã thay đổi trước khi đặt. Vui lòng kiểm tra lại giỏ hàng.',
       );
+    }
+
+    const offer = input.voucherCode
+      ? readDemoOffers().find(({ code }) => code === input.voucherCode)
+      : undefined;
+    if (input.voucherCode && (!offer || !input.items.some(({ variantId }) => this.findVariant(variantId)?.variant.sku === offer.sku))) {
+      throw this.fail(409, 'VOUCHER_UNAVAILABLE', 'Mã giảm giá không áp dụng cho các món đã chọn.');
     }
 
     // Atomic validation pass before mutating any stock.
@@ -778,6 +796,7 @@ class MockFashionServer {
         stockQuantity: variant.stockQuantity,
         createdAt: now,
       });
+      const unitPrice = offer?.sku === variant.sku ? demoOfferPrice(variant, offer) : variant.price;
       return {
         id: this.allocId(),
         variantId: variant.id,
@@ -786,8 +805,8 @@ class MockFashionServer {
         size: variant.size,
         color: variant.color,
         quantity,
-        unitPrice: variant.price,
-        lineTotal: multiplyMoney(variant.price, quantity),
+        unitPrice,
+        lineTotal: multiplyMoney(unitPrice, quantity),
       };
     });
 
@@ -813,7 +832,7 @@ class MockFashionServer {
       restocked: false,
     };
     this.db.orders.push(orderRecord);
-    this.db.cartsByUser[user.id] = [];
+    this.db.cartsByUser[user.id] = cart.filter(({ variantId }) => !selected.has(variantId));
 
     return { order: this.sanitizeOrder(orderRecord), replayed: false };
   }
@@ -842,7 +861,10 @@ class MockFashionServer {
     if (!order) {
       throw this.fail(404, 'NOT_FOUND', 'Không tìm thấy đơn hàng.');
     }
-    return this.sanitizeOrder(order);
+    const response = this.sanitizeOrder(order);
+    return { ...response, items: response.items.map((item) => ({
+      ...item, reviewed: this.db.reviews.some(({ orderItemId }) => orderItemId === item.id),
+    })) };
   }
 
   /** Customer cancels own PENDING order, restoring stock at most once (operationId: cancelMyOrder). */

@@ -75,7 +75,7 @@ export function WishlistScreen(): React.ReactElement {
               <Text style={styles.name}>{product.name}</Text>
               <Text style={styles.meta}>{price ? `Từ ${formatVnd(price)}` : 'Hết hàng'}</Text>
               <View style={styles.actions}>
-                <EditorialButton label="Chọn màu và size" compact
+                <EditorialButton label="Chọn màu và cỡ" compact
                   onPress={() => navigate({ name: 'product', productId: product.id })} />
                 <EditorialButton label="Bỏ yêu thích" compact variant="ghost"
                   disabled={loading || Boolean(removing)} loading={removing === product.id}

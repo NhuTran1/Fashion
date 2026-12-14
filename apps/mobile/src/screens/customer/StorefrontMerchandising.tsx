@@ -21,13 +21,13 @@ export function matchDemoOffers(offers: DemoOffer[], products: Product[]): Offer
   });
 }
 
-/** Trình bày ưu đãi demo và mở đúng màu, size đã được niêm yết trên thẻ. */
+/** Trình bày ưu đãi demo và mở đúng màu, cỡ đã được niêm yết trên thẻ. */
 export function OfferGrid({ items, navigate, width }: {
   items: OfferItem[]; navigate: (route: AppRoute) => void; width: number;
 }) {
   return <View style={styles.grid}>
     {items.map(({ offer, product, variant }) => (
-      <Pressable key={offer.sku} accessibilityRole="button" accessibilityLabel={'Xem ưu đãi ' + product.name + ' size ' + variant.size}
+      <Pressable key={offer.sku} accessibilityRole="button" accessibilityLabel={'Xem ưu đãi ' + product.name + ' cỡ ' + variant.size}
         style={[styles.offerCard, { width: width >= 1180 ? '24%' : width >= 700 ? '32%' : '48%' }]}
         onPress={() => navigate({ name: 'product', productId: product.id, initialVariantId: variant.id, initialColor: variant.color })}>
         <View style={styles.photo}>
@@ -54,7 +54,7 @@ export function StorefrontFooter({ navigate, onOpenChat }: { navigate: (route: A
   const groups: Array<{ label: string; links: Array<{ name: string; route: AppRoute }> }> = [
     { label: 'Mua sắm', links: [
       { name: 'Tất cả sản phẩm', route: { name: 'catalog', view: 'products' } },
-      { name: 'Sản phẩm giảm giá', route: { name: 'catalog', view: 'offers' } },
+      { name: 'Mã giảm giá', route: { name: 'catalog', view: 'offers' } },
     ] },
     { label: 'Hỗ trợ', links: [
       { name: 'Đơn hàng và đổi trả', route: { name: 'orders' } },
@@ -64,7 +64,7 @@ export function StorefrontFooter({ navigate, onOpenChat }: { navigate: (route: A
   return <View style={styles.footer}>
     <View style={styles.footerGrid}>
       <View style={styles.brand}>
-        <Text style={styles.footerBrand}>SỞI Fashion</Text>
+        <Text style={styles.footerBrand}>NS</Text>
         <Text style={styles.footerMuted}>Tìm đồ theo dịp, xem nhiều góc và chọn đúng size.</Text>
         {onOpenChat ? <EditorialButton label="Chat với cửa hàng" variant="secondary" compact onPress={onOpenChat} /> : null}
       </View>
@@ -75,7 +75,7 @@ export function StorefrontFooter({ navigate, onOpenChat }: { navigate: (route: A
         </Pressable>)}
       </View>)}
     </View>
-    <Text style={styles.footerLegal}>SỞI Fashion · Cửa hàng trình diễn · Đặt hàng COD mô phỏng</Text>
+    <Text style={styles.footerLegal}>NS · Cửa hàng thời trang · Thanh toán khi nhận hàng</Text>
   </View>;
 }
 

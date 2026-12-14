@@ -35,7 +35,7 @@ export function SizeAdvice({ productId, onSelectSize }: { productId: string; onS
   };
 
   return <View style={{ gap: spacing.sm }}>
-    <EditorialButton label={open ? 'Đóng công cụ gợi ý size' : 'Gợi ý size theo số đo'} compact variant="secondary"
+    <EditorialButton label={open ? 'Đóng công cụ gợi ý cỡ' : 'Gợi ý cỡ theo số đo'} compact variant="secondary"
       onPress={() => setOpen(!open)} />
     {open ? <>
       <Text>Nhập ít nhất một số đo cơ thể. So sánh chỉ dùng các khoảng số đo do cửa hàng cung cấp.</Text>
@@ -50,7 +50,7 @@ export function SizeAdvice({ productId, onSelectSize }: { productId: string; onS
       {result ? <Text accessibilityLiveRegion="polite">{result.sizes.length
         ? `Size còn hàng khớp số đo ${result.checked.join(', ')} của bạn. Hãy xem số đo còn lại trước khi chọn.`
         : 'Chưa tìm thấy size còn hàng khớp. Hãy kiểm tra số đo và bảng size của sản phẩm.'}</Text> : null}
-      {result?.sizes.map((size) => <EditorialButton key={size} label={`Chọn size ${size}`} compact variant="ghost" onPress={() => onSelectSize(size)} />)}
+      {result?.sizes.map((size) => <EditorialButton key={size} label={`Chọn cỡ ${size}`} compact variant="ghost" onPress={() => onSelectSize(size)} />)}
     </> : null}
   </View>;
 }

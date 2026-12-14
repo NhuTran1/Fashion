@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { DemoOfferEditor } from './DemoOfferEditor';
 import { AdminProductControls, AdminProductPagination, AdminProductThumbnail } from './AdminProductControls';
 import { SpinVideoImport } from '../../components/SpinVideoImport';
@@ -25,13 +25,16 @@ import {
   ProductAudience,
   UploadFileInput,
 } from '../../types/api';
-import { formatVnd } from '../../utils/format';
+import { formatVnd, getLowestActivePrice } from '../../utils/format';
 
 /** Admin/Staff catalog panel managing Categories, Products, Variants, and storageKey Images (M1-10). */
 export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { initialQuery?: string; onNavigatePanel?: () => void } = {}): React.ReactElement {
   const { user, handleApiError, showToast, navigate } = useApp();
+  const { width } = useWindowDimensions();
+  const [previewImageId, setPreviewImageId] = useState<EntityId>();
   const isAdmin = user?.role === 'ADMIN';
   const [section, setSection] = useState<'products' | 'categories' | 'detail'>('products');
+  const [detailTab, setDetailTab] = useState<'info' | 'stock' | 'media'>('info');
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [filters, setFilters] = useState<AdminProductFilters>(initialQuery ? { q: initialQuery } : {});
@@ -132,10 +135,11 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
   const selectedProduct = products.find((product) => product.id === selectedProductId);
   const images = selectedProduct?.images ?? [];
   const variants = selectedProduct?.variants ?? [];
+  const previewImage = images.find(({ id }) => id === previewImageId) ?? images[0];
   useEffect(() => {
     setEditName(selectedProduct?.name ?? '');
     setEditCategory(selectedProduct?.categoryId ?? '');
-    setEditDesc(selectedProduct?.description ?? '');
+    setEditDesc(selectedProduct?.description?.replace(/ Hình ảnh kết xuất 3D dành cho catalog demo\./g, ' Ảnh minh họa sản phẩm.') ?? '');
     setEditMaterial(selectedProduct?.material ?? '');
     setEditAudience(selectedProduct?.targetAudience ?? null);
     setEditCare(selectedProduct?.careInstructions ?? '');
@@ -457,7 +461,7 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
     return (
       <StateCard
         kind="error"
-        title="Không thể truy cập Catalog quản trị"
+        title="Không thể mở danh sách sản phẩm quản trị"
         message={error}
         actionLabel="Thử lại"
         onAction={() => void loadCatalog()}
@@ -485,7 +489,7 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
                 <Text style={styles.boldText}>{c.name} ›</Text>
                 <Text style={styles.tagText}>{c.slug}</Text>
               </Pressable>
-              <StatusBadge label={c.status} tone={c.status === 'ACTIVE' ? 'success' : 'neutral'} />
+              <StatusBadge label={c.status === 'ACTIVE' ? 'Đang hiển thị' : 'Đã ẩn'} tone={c.status === 'ACTIVE' ? 'success' : 'neutral'} />
               {isAdmin ? (
                 <>
                   <EditorialButton
@@ -571,7 +575,7 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
               >
                 <View style={styles.rowInner}>
                   <Pressable accessibilityRole="button" accessibilityLabel={'Sửa sản phẩm ' + p.name}
-                    onPress={() => { setSelectedProductId(p.id); setSection('detail'); onNavigatePanel?.(); }} style={{ flex: 1, minWidth: 216, flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+                    onPress={() => { setSelectedProductId(p.id); setPreviewImageId(undefined); setDetailTab('info'); setSection('detail'); onNavigatePanel?.(); }} style={{ flex: 1, minWidth: 216, flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
                     <AdminProductThumbnail name={p.name} url={p.images[0]?.url} />
                     <View style={{ flex: 1, gap: 3 }}>
                     <Text style={styles.boldText}>
@@ -685,22 +689,43 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
 
       {/* Thông tin và các thao tác của sản phẩm đang mở. */}
       {section === 'detail' && selectedProduct ? (
-        <View style={[styles.panel, shadows.card]}>
-          <View style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center' }}>
-            <AdminProductThumbnail name={selectedProduct.name} url={selectedProduct.images[0]?.url} size={78} />
-            <Text style={[styles.panelTitle, { flex: 1 }]}>{selectedProduct.name}</Text>
+        <View style={[styles.panel, styles.detailPanel, shadows.card]}>
+          <View style={styles.detailTop}>
+            <EditorialButton label="‹ Danh sách sản phẩm" variant="ghost" compact onPress={() => setSection('products')} />
+            {!hiddenReason(selectedProduct) ? <EditorialButton label="Xem trên cửa hàng" variant="secondary" compact
+              onPress={() => navigate({ name: 'product', productId: selectedProduct.id })} /> : null}
           </View>
-
-          <Text style={styles.mutedText}>
-            {hiddenReason(selectedProduct) ?? 'Đang hiện trong danh sách sản phẩm công khai'}
-            {selectedProduct.images.length === 0 ? ' · Chưa có ảnh' : ''}
-            {!selectedProduct.variants.some((variant) => variant.status === 'ACTIVE' && variant.stockQuantity > 0)
-              ? ' · Chưa có biến thể còn hàng' : ''}
-          </Text>
-          {!hiddenReason(selectedProduct) ? (
-            <EditorialButton label="Xem trên cửa hàng" variant="secondary" compact
-              onPress={() => navigate({ name: 'product', productId: selectedProduct.id })} />
-          ) : null}
+          <View style={[styles.detailColumns, width >= 930 && styles.detailColumnsWide]}>
+            <View style={[styles.detailGallery, width >= 930 && styles.detailGalleryWide]}>
+              <View style={styles.detailPreview}>
+                <GarmentArtwork uri={previewImage?.url} altText={selectedProduct.name} aspectRatio={1}
+                  hideCaption frameless />
+              </View>
+              {images.length > 1 ? <View style={styles.rowWrap}>
+                {images.slice(0, 4).map((image, index) => <Pressable key={image.id} accessibilityRole="button"
+                  accessibilityLabel={`Ảnh sản phẩm ${index + 1}`}
+                  accessibilityState={{ selected: previewImage?.id === image.id }}
+                  style={[styles.detailThumbnail, previewImage?.id === image.id && { borderColor: colors.accent }]}
+                  onPress={() => setPreviewImageId(image.id)}>
+                  <AdminProductThumbnail name={image.altText || selectedProduct.name} url={image.url} size={54} />
+                </Pressable>)}
+              </View> : null}
+            </View>
+            <View style={styles.detailSummary}>
+              <Text style={styles.mutedText}>{categories.find(({ id }) => id === selectedProduct.categoryId)?.name}</Text>
+              <Text style={styles.detailTitle}>{selectedProduct.name}</Text>
+              <View style={styles.rowWrap}>
+                {variants.length ? <Text style={styles.detailPrice}>{formatVnd(getLowestActivePrice(selectedProduct))}</Text> : null}
+                <StatusBadge label={hiddenReason(selectedProduct) ?? 'Đang hiển thị'} tone={hiddenReason(selectedProduct) ? 'warning' : 'success'} />
+              </View>
+              <Text style={styles.mutedText}>{variants.filter(({ status }) => status === 'ACTIVE').reduce((sum, variant) => sum + variant.stockQuantity, 0)} món có thể bán</Text>
+              <View style={styles.rowWrap}>
+                {([['info', 'Thông tin'], ['stock', 'Biến thể, tồn kho và mã giảm giá'], ['media', 'Ảnh sản phẩm']] as const).map(([tab, label]) => (
+                  <EditorialButton key={tab} label={label} variant={tab === detailTab ? 'primary' : 'secondary'}
+                    compact onPress={() => setDetailTab(tab)} />
+                ))}
+              </View>
+              <View style={detailTab !== 'info' ? { display: 'none' } : styles.detailSection}>
           {isAdmin ? (
             <>
               <FieldInput label="Tên hiển thị" value={editName} onChangeText={setEditName} />
@@ -720,7 +745,7 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
             <>
               <Text style={styles.mutedText}>Đối tượng mặc</Text>
               <View style={styles.rowWrap}>
-                {([[null, 'Chưa phân loại'], ['MEN', 'Nam'], ['WOMEN', 'Nữ'], ['UNISEX', 'Unisex']] as const).map(([value, label]) => (
+                {([[null, 'Chưa phân loại'], ['MEN', 'Nam'], ['WOMEN', 'Nữ'], ['UNISEX', 'Cho cả nam và nữ']] as const).map(([value, label]) => (
                   <Pressable key={label} accessibilityRole="button" accessibilityLabel={label}
                     accessibilityState={{ selected: editAudience === value }}
                     onPress={() => setEditAudience(value)}
@@ -731,18 +756,22 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
               </View>
               <FieldInput label="Chất liệu"  value={editMaterial} onChangeText={setEditMaterial} maxLength={191} />
               <FieldInput label="Hướng dẫn bảo quản" value={editCare} onChangeText={setEditCare} multiline maxLength={1000} />
-              <FieldInput label="Bảng số đo theo size" value={editSizeGuide} onChangeText={setEditSizeGuide}
-                placeholder="Mỗi dòng ghi một size và số đo thực tế bằng cm" multiline maxLength={2000} />
+              <FieldInput label="Bảng số đo theo cỡ" value={editSizeGuide} onChangeText={setEditSizeGuide}
+                placeholder="Mỗi dòng ghi một cỡ và số đo thực tế bằng cm" multiline maxLength={2000} />
             </>
           ) : null}
           <EditorialButton label="Lưu thông tin" variant="secondary" compact
             loading={editSaving} onPress={() => void handleSaveDescription()} />
 
+              </View>
+            </View>
+          </View>
+          <View style={detailTab !== 'stock' ? { display: 'none' } : styles.detailSection}>
           <View style={styles.divider} />
-          <Text style={styles.subTitle}>Biến thể SKU</Text>
+          <Text style={styles.subTitle}>Biến thể sản phẩm</Text>
           {!isAdmin ? (
             <Text style={styles.mutedText}>
-              Quản lý giá và tạo/xóa SKU thuộc quyền Admin (Staff chỉ chỉnh mô tả và ảnh theo Q10).
+              Quản trị viên có quyền chỉnh giá, tạo và xóa biến thể.
             </Text>
           ) : (
             <>
@@ -754,12 +783,12 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
                     <View style={{ flex: 1 }}>
                       <Text style={styles.boldText}>{v.sku}</Text>
                       <Text style={styles.mutedText}>
-                        Size {v.size} · {v.color} · {formatVnd(v.price)} · Tồn: {v.stockQuantity}
+                        Cỡ {v.size} · {v.color} · {formatVnd(v.price)} · Tồn: {v.stockQuantity}
                       </Text>
                     </View>
                     <StatusBadge
-                      label={v.status}
-                      tone={v.status === 'ACTIVE' ? 'success' : 'neutral'}
+                      label={v.status !== 'ACTIVE' ? 'Đang ẩn' : v.stockQuantity === 0 ? 'Hết hàng' : v.stockQuantity <= 5 ? 'Sắp hết' : 'Còn hàng'}
+                      tone={v.status !== 'ACTIVE' ? 'neutral' : v.stockQuantity <= 5 ? 'warning' : 'success'}
                     />
                     <EditorialButton
                       label={v.status === 'ACTIVE' ? 'Tắt' : 'Bật'}
@@ -776,11 +805,11 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
                         }
                       }}
                     />
-                    <EditorialButton label="Ưu đãi SKU" compact variant={offerVariantId === v.id ? 'primary' : 'secondary'}
+                    <EditorialButton label="Mã giảm giá" compact variant={offerVariantId === v.id ? 'primary' : 'secondary'}
                       onPress={() => setOfferVariantId((current) => current === v.id ? undefined : v.id)} />
                     <EditorialButton label="Chỉnh tồn" compact variant="secondary" disabled={stockSaving}
                       onPress={() => { setStockError(''); setStockEdit({ id: v.id, direction: 'add', quantity: '', reason: '' }); }} />
-                    <EditorialButton label="Sửa SKU" compact variant="secondary"
+                    <EditorialButton label="Sửa biến thể" compact variant="secondary"
                       onPress={() => setVariantEdit({ id: v.id, sku: v.sku, size: v.size, color: v.color, price: v.price })} />
                     {confirmDelete?.kind === 'variant' && confirmDelete.id === v.id ? (
                       <EditorialButton label="Hủy xóa" compact variant="secondary" onPress={() => setConfirmDelete(undefined)} />
@@ -832,11 +861,11 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
 
               {variantEdit ? <View style={styles.inlineForm}>
                 <Text style={styles.subTitle}>Chỉnh sửa biến thể</Text>
-                {([['sku', 'SKU'], ['size', 'Size'], ['color', 'Màu'], ['price', 'Giá VND']] as const).map(([field, label]) =>
+                {([['sku', 'SKU'], ['size', 'Cỡ'], ['color', 'Màu'], ['price', 'Giá VND']] as const).map(([field, label]) =>
                   <FieldInput key={field} label={label} value={variantEdit[field]}
                     onChangeText={(value) => setVariantEdit({ ...variantEdit, [field]: value })} />)}
                 <View style={styles.rowWrap}>
-                  <EditorialButton label="Lưu SKU" compact loading={variantSaving} onPress={() => void saveVariant()} />
+                  <EditorialButton label="Lưu biến thể" compact loading={variantSaving} onPress={() => void saveVariant()} />
                   <EditorialButton label="Hủy chỉnh sửa" compact variant="secondary" disabled={variantSaving}
                     onPress={() => setVariantEdit(undefined)} />
                 </View>
@@ -852,7 +881,7 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
                 />
                 <View style={styles.formRow}>
                   <View style={{ flex: 1, minWidth: 100 }}>
-                    <FieldInput label="Size" value={varSize} onChangeText={setVarSize} />
+                    <FieldInput label="Cỡ" value={varSize} onChangeText={setVarSize} />
                   </View>
                   <View style={{ flex: 1, minWidth: 110 }}>
                     <FieldInput label="Màu" value={varColor} onChangeText={setVarColor} />
@@ -877,6 +906,8 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
           )}
 
           <View style={styles.divider} />
+          </View>
+          <View style={detailTab !== 'media' ? { display: 'none' } : styles.detailSection}>
           <Text style={styles.subTitle}>Ảnh sản phẩm</Text>
           <View style={styles.rowWrap}>
             {images.map((img) => (
@@ -967,7 +998,7 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
           ) : null}
           {/* Ghost Mannequin Garment Extraction Studio (Part 2) */}
           <View style={styles.inlineForm}>
-            <Text style={styles.subTitle}>Tách Trang Phục Ghost Mannequin (AI Studio)</Text>
+            <Text style={styles.subTitle}>Tách trang phục khỏi ảnh</Text>
             <Text style={styles.mutedText}>
               Tải ảnh trang phục hoặc người mẫu đang mặc → AI tách sạch người thừa, đặt lên nền
               trắng #FFFFFF để lưu trực tiếp làm ảnh sản phẩm chuẩn Try-On.
@@ -1025,7 +1056,7 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
               ) : null}
               {extractedResult ? (
                 <View style={[styles.imgCard, { backgroundColor: '#FFFFFF' }]}>
-                  <Text style={styles.mutedText}>Ghost Mannequin (#FFFFFF)</Text>
+                  <Text style={styles.mutedText}>Ảnh tách nền</Text>
                   <Image
                     source={{ uri: extractedResult.dataUri }}
                     style={{ width: '100%', height: 120, borderRadius: radius.xs }}
@@ -1040,6 +1071,7 @@ export function AdminCatalogPanel({ initialQuery = "", onNavigatePanel }: { init
                 </View>
               ) : null}
             </View>
+          </View>
           </View>
         </View>
       ) : null}
@@ -1058,6 +1090,18 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.md,
   },
+  detailPanel: { width: '100%', maxWidth: 1280, alignSelf: 'center' },
+  detailTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  detailColumns: { gap: spacing.lg },
+  detailColumnsWide: { flexDirection: 'row', alignItems: 'flex-start' },
+  detailGallery: { gap: spacing.sm, width: '100%' },
+  detailGalleryWide: { width: '37%', maxWidth: 440 },
+  detailPreview: { overflow: 'hidden', borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+  detailThumbnail: { borderRadius: radius.sm, borderColor: 'transparent', borderWidth: 2 },
+  detailSummary: { flex: 1, minWidth: 0, gap: spacing.sm },
+  detailPrice: { fontSize: 22, fontWeight: '800', color: colors.ink },
+  detailTitle: { fontSize: 22, color: colors.ink, fontWeight: '800' },
+  detailSection: { gap: spacing.sm },
   panelTitle: { fontFamily: typography.serif, fontSize: 19, color: colors.ink },
   subTitle: { fontFamily: typography.sans, fontSize: 14, fontWeight: '700', color: colors.ink },
   rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center' },

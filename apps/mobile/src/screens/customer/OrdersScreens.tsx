@@ -15,10 +15,12 @@ import { ApiClientError, EntityId, Order, OrderLine, OrderStatus } from '../../t
 import {
   formatDateTime,
   formatVnd,
+  displayProductName,
   getOrderStatusLabel,
   getPaymentStatusLabel,
 } from '../../utils/format';
 
+const STEP_LABELS = ['Chờ xác nhận', 'Đã xác nhận', 'Đóng gói', 'Đang giao', 'Đã giao'];
 const ORDER_STEPS: OrderStatus[] = ['PENDING', 'CONFIRMED', 'PACKING', 'SHIPPING', 'DELIVERED'];
 
 /** Map OrderStatus to a consistent badge tone. */
@@ -84,7 +86,7 @@ export function OrdersListScreen(): React.ReactElement {
       <View style={styles.pagePad}>
         <StateCard
           kind="empty"
-          title="Cần đăng nhập Customer"
+          title="Bạn cần đăng nhập"
           message="Đăng nhập tài khoản Khách hàng để xem lịch sử và trạng thái đơn hàng."
           actionLabel="Đăng nhập"
           onAction={() => navigate({ name: 'auth', mode: 'login' })}
@@ -175,6 +177,8 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
   const [isNotFound, setIsNotFound] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [reordering, setReordering] = useState(false);
+  const [showReorder, setShowReorder] = useState(false);
+  const [reorderQuantities, setReorderQuantities] = useState<Record<EntityId, number>>({});
   const [cancelError, setCancelError] = useState<string | null>(null);
 
   /** Load single Customer-owned order detail. */
@@ -255,44 +259,44 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
         <StatusBadge label={getOrderStatusLabel(order.status)} tone={orderStatusTone(order.status)} />
       </View>
 
-      <Text style={styles.title}>Chi tiết đơn #{order.id}</Text>
-
+      <View style={styles.detailHeading}>
+        <View style={{ flex: 1, minWidth: 180 }}>
+          <Text style={styles.metaText}>Đơn hàng của bạn</Text>
+          <Text style={styles.title}>Đơn #{order.id}</Text>
+          <Text style={styles.metaText}>Đặt lúc {formatDateTime(order.createdAt)}</Text>
+        </View>
+        <View>
+          <Text style={styles.metaText}>Tổng đơn</Text>
+          <Text style={styles.totalText}>{formatVnd(order.total)}</Text>
+        </View>
+      </View>
       <FadeSlideIn distance={12}>
         <View style={[styles.card, shadows.card]}>
           <View style={styles.rowBetween}>
-            <Text style={styles.metaText}>Ngày đặt: {formatDateTime(order.createdAt)}</Text>
-            <StatusBadge
-              label={getPaymentStatusLabel(order.paymentStatus)}
-              tone={order.paymentStatus === 'PAID' ? 'success' : 'warning'}
-            />
+            <Text style={styles.sectionHeading}>Tiến trình giao hàng</Text>
+            <StatusBadge label={getPaymentStatusLabel(order.paymentStatus)}
+              tone={order.paymentStatus === 'PAID' ? 'success' : 'warning'} />
           </View>
-
-          <View style={styles.timelineWrap}>
-            <AnimatedProgressTrack
-              progress={progressRatio}
-              color={order.status === 'CANCELLED' ? colors.danger : colors.accent}
-            />
+          {order.status !== 'CANCELLED' ? <View style={styles.timelineWrap}>
+            <AnimatedProgressTrack progress={progressRatio} color={colors.accent} />
             <View style={styles.timelineLabels}>
-              {ORDER_STEPS.map((st, idx) => (
-                <Text
-                  key={st}
-                  style={[
-                    styles.timelineStepText,
-                    stepIdx >= idx && order.status !== 'CANCELLED' && styles.timelineStepActive,
-                  ]}
-                >
-                  {st}
-                </Text>
+              {ORDER_STEPS.map((step, index) => (
+                <View key={step} style={styles.timelineColumn}>
+                  <Text style={[styles.timelineStepText, stepIdx >= index && styles.timelineStepActive]}
+                    accessibilityLabel={stepIdx === index ? `${STEP_LABELS[index]}, trạng thái hiện tại` : STEP_LABELS[index]}>
+                    {stepIdx > index ? '✓ ' : ''}{STEP_LABELS[index]}
+                  </Text>
+                </View>
               ))}
             </View>
-          </View>
+          </View> : <Text style={styles.cancelNote}>Đơn hàng đã hủy</Text>}
 
           {order.cancelReason ? (
             <Text style={styles.cancelNote}>Lý do hủy: {order.cancelReason}</Text>
           ) : null}
 
           <View style={styles.divider} />
-          <Text style={styles.sectionHeading}>Thông tin nhận hàng (Snapshot)</Text>
+          <Text style={styles.sectionHeading}>Thông tin nhận hàng</Text>
           <Text style={styles.boldText}>{order.address.name}</Text>
           <Text style={styles.metaText}>{order.address.phone}</Text>
           <Text style={styles.bodyText}>{order.address.addressText}</Text>
@@ -302,7 +306,7 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
             <View style={styles.cancelWrap}>
               {cancelError ? <Text style={styles.errorText}>{cancelError}</Text> : null}
               <EditorialButton
-                label="Hủy đơn hàng (chỉ khi PENDING)"
+                label="Hủy đơn hàng"
                 variant="danger"
                 loading={cancelling}
                 onPress={() => void handleCancelOrder()}
@@ -316,23 +320,55 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
         <View style={[styles.card, shadows.card]}>
           <Text style={styles.sectionHeading}>Sản phẩm trong đơn</Text>
           {!fashionApi.isMockMode() ? (
-            <EditorialButton label="Mua lại · Thêm vào giỏ" variant="secondary" loading={reordering} onPress={async () => {
-              setReordering(true);
-              try {
-                await fashionApi.reorder(order.id);
-                await refreshCart();
-                navigate({ name: 'cart' });
-              } catch (err) {
-                showToast('error', handleApiError(err, 'Chưa thể thêm lại các món trong đơn.'));
-              } finally { setReordering(false); }
-            }} />
+            <EditorialButton label={showReorder ? 'Đóng chọn món' : 'Chọn món mua lại'} variant="secondary" compact
+              disabled={reordering} onPress={() => { setShowReorder((shown) => !shown); setReorderQuantities({}); }} />
           ) : null}
+          {showReorder ? <View style={styles.reorderPanel}>
+            <Text style={styles.metaText}>Chọn món và số lượng muốn thêm vào giỏ.</Text>
+            {order.items.map((line) => {
+              const quantity = reorderQuantities[line.id] ?? 0;
+              return <View key={line.id} style={styles.rowBetween}>
+                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: quantity > 0 }}
+                  accessibilityLabel={`Mua lại ${displayProductName(line.name)}, màu ${line.color}, cỡ ${line.size}`}
+                  disabled={reordering}
+                  style={styles.reorderLine}
+                  onPress={() => setReorderQuantities((previous) => ({ ...previous, [line.id]: quantity ? 0 : 1 }))}>
+                  <Text style={styles.reorderCheck}>{quantity ? '☑' : '☐'}</Text>
+                  <View style={{ flexShrink: 1 }}>
+                    <Text style={styles.boldText}>{displayProductName(line.name)}</Text>
+                    <Text style={styles.metaText}>Màu {line.color} · Cỡ {line.size}</Text>
+                  </View>
+                </Pressable>
+                {quantity > 0 && line.quantity > 1 ? <View style={styles.quantityPick}>
+                  <EditorialButton label="−" compact disabled={quantity <= 1 || reordering} variant="ghost"
+                    onPress={() => setReorderQuantities((previous) => ({ ...previous, [line.id]: quantity - 1 }))} />
+                  <Text style={styles.boldText}>{quantity}</Text>
+                  <EditorialButton label="+" compact disabled={quantity >= line.quantity || reordering} variant="ghost"
+                    onPress={() => setReorderQuantities((previous) => ({ ...previous, [line.id]: quantity + 1 }))} />
+                </View> : null}
+              </View>;
+            })}
+            <EditorialButton label="Thêm món đã chọn vào giỏ" compact loading={reordering}
+              disabled={!Object.values(reorderQuantities).some(Boolean)}
+              onPress={async () => {
+                setReordering(true);
+                try {
+                  const selected = Object.entries(reorderQuantities).filter(([, quantity]) => quantity > 0)
+                    .map(([orderItemId, quantity]) => ({ orderItemId, quantity }));
+                  await fashionApi.reorder(order.id, selected);
+                  await refreshCart();
+                  navigate({ name: 'cart' });
+                } catch (err) {
+                  showToast('error', handleApiError(err, 'Chưa thể thêm các món đã chọn.'));
+                } finally { setReordering(false); }
+              }} />
+          </View> : null}
           {order.items.map((line) => (
             <OrderItemReviewRow
               key={line.id}
               line={line}
               orderStatus={order.status}
-              alreadyReviewedInSession={Boolean(reviewedOrderItems[line.id])}
+              alreadyReviewedInSession={Boolean(line.reviewed || reviewedOrderItems[line.id])}
               onReviewed={() => markOrderItemReviewed(line.id)}
             />
           ))}
@@ -342,7 +378,7 @@ export function OrderDetailScreen({ orderId }: { orderId: EntityId }): React.Rea
             <Text style={styles.metaText}>{formatVnd(order.subtotal)}</Text>
           </View>
           <View style={styles.rowBetween}>
-            <Text style={styles.metaText}>Phí giao hàng (Demo)</Text>
+            <Text style={styles.metaText}>Phí giao hàng</Text>
             <Text style={styles.metaText}>{formatVnd(order.shippingFee)}</Text>
           </View>
           <View style={styles.rowBetween}>
@@ -416,9 +452,9 @@ function OrderItemReviewRow({
     <View style={styles.lineBox}>
       <View style={styles.rowBetween}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text style={styles.boldText}>{line.name}</Text>
+          <Text style={styles.boldText}>{displayProductName(line.name)}</Text>
           <Text style={styles.metaText}>
-            Size {line.size} · Màu {line.color} · SKU {line.sku}
+            Cỡ {line.size} · Màu {line.color} · Mã {line.sku}
           </Text>
           <Text style={styles.metaText}>
             {formatVnd(line.unitPrice)} × {line.quantity}
@@ -433,7 +469,7 @@ function OrderItemReviewRow({
             <StatusBadge label="Đã đánh giá dòng hàng này" tone="success" />
           ) : !openForm ? (
             <EditorialButton
-              label="Viết đánh giá (1–5 sao)"
+              label="Viết đánh giá"
               variant="secondary"
               compact
               onPress={() => {
@@ -523,6 +559,13 @@ const styles = StyleSheet.create({
   },
   timelineWrap: { gap: spacing.xs, marginVertical: spacing.xs },
   timelineLabels: { flexDirection: 'row', justifyContent: 'space-between' },
+  reorderPanel: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+  reorderLine: { flex: 1, minWidth: 175, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44 },
+  reorderCheck: { color: colors.accent, fontSize: 21, fontWeight: '700' },
+  quantityPick: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  detailHeading: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.md,
+    alignItems: 'center', backgroundColor: colors.accentSoft, borderRadius: radius.md, padding: spacing.md },
+  timelineColumn: { flex: 1, alignItems: 'center', paddingHorizontal: 2 },
   timelineStepText: { fontFamily: typography.sans, fontSize: 10, color: colors.muted },
   timelineStepActive: { color: colors.accent, fontWeight: '700' },
   rowBetween: {

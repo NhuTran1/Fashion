@@ -18,6 +18,7 @@ export interface OrderSnapshotInput {
   userId: bigint;
   addressId: bigint;
   items: ReadonlyArray<{ variantId: bigint; quantity: number }>;
+  voucherCode?: string;
   idempotencyKey: string;
   requestFingerprint: string;
 }
@@ -44,6 +45,7 @@ export class OrderSnapshotService {
   async validateIntent(
     tx: Prisma.TransactionClient,
     input: OrderSnapshotInput,
+    allowSelection = false,
   ): Promise<ValidatedOrderIntent> {
     const address = await tx.address.findUnique({
       where: { id: input.addressId, userId: input.userId },
@@ -61,26 +63,30 @@ export class OrderSnapshotService {
       orderBy: { variantId: 'asc' },
       select: { variantId: true, quantity: true },
     });
-    const requestedQuantities = new Map(
-      input.items.map(({ variantId, quantity }) => [variantId, quantity]),
+    const quantities = new Map(
+      cartItems.map(({ variantId, quantity }) => [variantId, quantity]),
     );
+    const selectedIds = new Set(input.items.map(({ variantId }) => variantId));
     if (
-      cartItems.length === 0 ||
-      cartItems.length !== input.items.length ||
-      requestedQuantities.size !== input.items.length ||
-      cartItems.some(
-        ({ variantId, quantity }) =>
-          requestedQuantities.get(variantId) !== quantity,
+      !input.items.length ||
+      (!allowSelection && cartItems.length !== input.items.length) ||
+      selectedIds.size !== input.items.length ||
+      input.items.some(
+        ({ variantId, quantity }) => quantities.get(variantId) !== quantity,
       )
     ) {
-      throw new ApiHttpException(409, 'CART_CHANGED', 'The cart has changed.');
+      throw new ApiHttpException(
+        409,
+        'CART_CHANGED',
+        'Giỏ hàng đã thay đổi. Vui lòng kiểm tra lại.',
+      );
     }
 
     const { deliveryPoint, ...details } = address;
     const point = readDeliveryPoint(deliveryPoint);
     return {
       address: { ...details, ...(point ? { deliveryPoint: point } : {}) },
-      items: cartItems,
+      items: input.items,
     };
   }
 
@@ -92,6 +98,7 @@ export class OrderSnapshotService {
       'userId' | 'idempotencyKey' | 'requestFingerprint'
     >,
     intent: ValidatedOrderIntent,
+    offer?: { variantId: bigint; percent: number },
   ) {
     const variants = await tx.productVariant.findMany({
       where: { id: { in: intent.items.map(({ variantId }) => variantId) } },
@@ -112,7 +119,14 @@ export class OrderSnapshotService {
     const items = intent.items.map(({ variantId, quantity }) => {
       const variant = variantsById.get(variantId);
       if (!variant) throw new InternalServerErrorException();
-      const lineTotal = variant.price.times(quantity);
+      const unitPrice =
+        offer?.variantId === variantId
+          ? variant.price
+              .times(100 - offer.percent)
+              .div(100)
+              .toDecimalPlaces(2)
+          : variant.price;
+      const lineTotal = unitPrice.times(quantity);
       subtotal = subtotal.plus(lineTotal);
       return {
         variantId,
@@ -121,7 +135,7 @@ export class OrderSnapshotService {
         nameSnapshot: variant.product.name,
         sizeSnapshot: variant.size,
         colorSnapshot: variant.color,
-        unitPrice: variant.price,
+        unitPrice,
         lineTotal,
       };
     });

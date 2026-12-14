@@ -194,7 +194,7 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
   return (
     <section style={scrollArea} aria-label="Thử áo qua camera" tabIndex={0}>
       <div style={section}>
-        <button style={button} onClick={onBack}>‹ Try-On Studio</button>
+        <button style={button} onClick={onBack}>‹ Phòng thử đồ</button>
         <h1 style={{ fontSize: 'clamp(24px, 4vw, 38px)', margin: '12px 0 4px' }}>Thử áo qua camera</h1>
         <p>Camera hiển thị áo mẫu trên thiết bị. Để tạo ảnh với món trong cửa hàng, chụp hoặc chọn ảnh rồi xác nhận gửi xử lý.</p>
         <div ref={previewRef} style={preview} role="group" aria-label="Khung camera" tabIndex={-1}>

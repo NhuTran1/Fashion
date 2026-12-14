@@ -1,9 +1,9 @@
 import type { AppRoute } from '../state/AppContext';
-import type { Product } from '../types/api';
+import type { Product, ProductAudience } from '../types/api';
 
 const destinations = {
   cart: { label: 'Mở giỏ hàng', route: { name: 'cart' } },
-  checkout: { label: 'Đến thanh toán', route: { name: 'checkout' } },
+  checkout: { label: 'Chọn món trong giỏ', route: { name: 'cart' } },
   orders: { label: 'Xem đơn hàng', route: { name: 'orders' } },
   addresses: { label: 'Mở sổ địa chỉ', route: { name: 'addresses' } },
   tryon: { label: 'Mở phòng thử đồ AI', route: { name: 'tryon' } },
@@ -45,6 +45,17 @@ export function shoppingIntent(message: string) {
     if (/\bdia chi\b/.test(text)) return { type: 'navigate', destination: 'addresses' } as const;
     if (/\b(?:thu do|phong thu)\b/.test(text)) return { type: 'navigate', destination: 'tryon' } as const;
   }
+  // Mở bộ sưu tập theo mùa và giữ đối tượng mặc nếu khách nêu rõ.
+  const collection = /^(?:(?:ban|hay|vui long|toi muon|minh muon|toi can|minh can|cho toi|cho minh|giup toi|giup minh|hien thi|mua|xem|tim|mo|co) )*(?:(?:cac |nhung |mot so )?(?:san pham|do|quan ao|thoi trang|bo suu tap) )?mua (dong|he)(?: (?:danh cho |cho )?(ca nam va nu|nam va nu|nam gioi|nu gioi|nam|nu|unisex))?(?: (?:nha|nhe|di|khong|duoc khong|voi|a))*$/.exec(text);
+  if (collection) {
+    const target = collection[2];
+    const audience: ProductAudience | undefined =
+      target === 'nam' || target === 'nam gioi' ? 'MEN'
+        : target === 'nu' || target === 'nu gioi' ? 'WOMEN'
+          : target ? 'UNISEX' : undefined;
+    return { type: 'collection', season: collection[1] === 'dong' ? 'winter' : 'summer', audience } as const;
+  }
+
   return { type: 'search' } as const;
 }
 

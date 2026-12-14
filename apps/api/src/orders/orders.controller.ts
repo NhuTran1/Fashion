@@ -22,6 +22,7 @@ import { CheckoutDto } from './checkout.dto';
 import { CheckoutService } from './checkout.service';
 import { parseOrderId } from './order-query.dto';
 import { orderResponse } from './order-response';
+import { ReorderDto } from './reorder.dto';
 import { OrdersService } from './orders.service';
 
 const MAX_MYSQL_ID = 18_446_744_073_709_551_615n;
@@ -64,25 +65,35 @@ export class OrdersController {
     return this.orders.detail({ id: parseOrderId(orderId), userId });
   }
 
-  /** Đọc đơn của chủ phiên rồi thêm lại toàn bộ dòng đơn theo tồn và giá hiện tại. */
+  /** Thêm các dòng khách chọn trong đơn của mình, dùng giá và tồn hiện tại. */
   @Post(':orderId/reorder')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   async reorder(
     @Req() request: IncomingMessage,
     @Param('orderId') orderId: string,
+    @Body() selection: ReorderDto,
   ) {
     const userId = await this.requireCustomerId(request, 'write');
     const order = await this.orders.detail({
       id: parseOrderId(orderId),
       userId,
     });
+    const lines = new Map(order.items.map((item) => [item.id, item]));
+    const requested =
+      selection?.items ??
+      order.items.map(({ id, quantity }) => ({ orderItemId: id, quantity }));
     return this.cart.addCartItems(
       userId,
-      order.items.map(({ variantId, quantity }) => ({
-        variantId: BigInt(variantId),
-        quantity,
-      })),
+      requested.map(({ orderItemId, quantity }) => {
+        const line = lines.get(orderItemId);
+        if (!line || quantity > line.quantity) {
+          throw new BadRequestException(
+            'Sản phẩm hoặc số lượng không khớp với đơn đã mua.',
+          );
+        }
+        return { variantId: BigInt(line.variantId), quantity };
+      }),
     );
   }
 
@@ -118,6 +129,7 @@ export class OrdersController {
       userId,
       addressId: parseCheckoutId(input.addressId),
       method: input.method,
+      voucherCode: input.voucherCode,
       items: input.items.map(({ variantId, quantity }) => ({
         variantId: parseCheckoutId(variantId),
         quantity,

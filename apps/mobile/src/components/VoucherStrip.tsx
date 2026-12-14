@@ -98,7 +98,7 @@ export function VoucherStrip(): React.ReactElement {
     <View style={styles.section}>
       <View style={styles.headerRow}>
         <View style={styles.titleBlock}>
-          <Text style={styles.sectionTitle}>Ưu đãi & Voucher dành cho bạn</Text>
+          <Text style={styles.sectionTitle}>Mã giảm giá dành cho bạn</Text>
           <Text style={styles.sectionSub}>Chạm &ldquo;Sao chép&rdquo; để dùng thử ở bước Checkout</Text>
         </View>
         <View style={styles.arrowGroup}>

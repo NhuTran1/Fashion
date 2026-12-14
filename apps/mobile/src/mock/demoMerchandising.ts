@@ -1,6 +1,6 @@
 import type { EntityId, SalesReport, Variant } from '../types/api';
 
-export type DemoOffer = { sku: string; code: string; percent: number; productId?: EntityId };
+export type DemoOffer = { sku: string; code: string; percent: number; productId?: EntityId; variantId?: EntityId; expiresAt?: string; maxUses?: number; uses?: number };
 const STORAGE_KEY = 'soi-demo-sku-offers-v1';
 const sampleOffers: DemoOffer[] = [
   { sku: 'DF-RED-SUMMER-DRESS-M', code: 'DAMHE20', percent: 20 },
@@ -50,7 +50,7 @@ export function subscribeDemoOffers(onChange: (offers: DemoOffer[]) => void): ()
 }
 
 /** Tính giá minh họa từ giá niêm yết của biến thể cụ thể. */
-export function demoOfferPrice(variant: Variant, offer: DemoOffer): string {
+export function demoOfferPrice(variant: Pick<Variant, 'price'>, offer: DemoOffer): string {
   const price = Number(variant.price);
   return (Math.round(price * (100 - offer.percent)) / 100).toFixed(2);
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { fashionApi } from '../../api/client';
 import { FadeSlideIn, InteractiveCard } from '../../components/Motion';
@@ -11,8 +11,8 @@ import {
 import { useApp } from '../../state/AppContext';
 import { colors, radius, shadows, spacing, typography } from '../../theme/tokens';
 import { Address, ApiClientError, CheckoutInput, EntityId, Order, Product, Variant } from '../../types/api';
-import { createIdempotencyKey, formatDateTime, formatVnd } from '../../utils/format';
-import { DEMO_VOUCHERS } from '../../components/VoucherStrip';
+import { createIdempotencyKey, formatDateTime, formatVnd, getOrderStatusLabel, getPaymentStatusLabel } from '../../utils/format';
+import { demoOfferPrice } from '../../mock/demoMerchandising';
 import { FieldInput } from '../../components/UiPrimitives';
 
 interface VariantMeta {
@@ -28,6 +28,10 @@ export function CartScreen(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [catalogMap, setCatalogMap] = useState<Record<EntityId, VariantMeta>>({});
   const [busyVariants, setBusyVariants] = useState<Record<EntityId, boolean>>({});
+
+  const [excluded, setExcluded] = useState<EntityId[]>([]);
+  const selected = cart.items.filter(({ variantId }) => !excluded.includes(variantId));
+  const selectedSubtotal = selected.reduce((total, line) => total + Math.round(Number(line.lineTotal) * 100), 0) / 100;
 
   /** Fetch cart alongside active catalog metadata to render garment names and stock limits. */
   const loadCartAndMeta = useCallback(async () => {
@@ -98,8 +102,8 @@ export function CartScreen(): React.ReactElement {
       <View style={styles.pagePad}>
         <StateCard
           kind="empty"
-          title="Giỏ hàng dành cho Customer đã đăng nhập"
-          message="Theo Q03 hiện tại, vui lòng đăng nhập tài khoản Khách hàng để xem giỏ và đặt đơn."
+          title="Giỏ hàng dành cho khách đã đăng nhập"
+          message="Đăng nhập để xem giỏ và đặt đơn."
           actionLabel="Đăng nhập ngay"
           onAction={() => navigate({ name: 'auth', mode: 'login' })}
         />
@@ -125,12 +129,21 @@ export function CartScreen(): React.ReactElement {
         <StateCard
           kind="empty"
           title="Giỏ hàng đang trống"
-          message="Hãy chọn sản phẩm phù hợp từ catalog để thêm vào giỏ."
-          actionLabel="Khám phá catalog"
+          message="Hãy chọn sản phẩm phù hợp từ cửa hàng để thêm vào giỏ."
+          actionLabel="Xem sản phẩm"
           onAction={() => navigate({ name: 'catalog' })}
         />
       ) : (
         <>
+          <View style={styles.selectionBar}>
+            <View style={{ flex: 1, minWidth: 145, gap: 4 }}>
+              <Text style={styles.itemName}>Đã chọn {selected.length}/{cart.items.length} dòng</Text>
+              <Text style={styles.itemMeta}>Đánh dấu các món bạn muốn đặt trong lần này.</Text>
+            </View>
+            <EditorialButton compact variant="secondary"
+              label={selected.length === cart.items.length ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+              onPress={() => setExcluded(selected.length === cart.items.length ? cart.items.map(({ variantId }) => variantId) : [])} />
+          </View>
           <View style={styles.list}>
             {cart.items.map((line, idx) => {
               const meta = catalogMap[line.variantId];
@@ -139,10 +152,18 @@ export function CartScreen(): React.ReactElement {
               return (
                 <FadeSlideIn key={line.variantId} delay={idx * 45} distance={12}>
                   <View style={[styles.cartRow, shadows.soft]}>
+                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !excluded.includes(line.variantId) }}
+                      accessibilityLabel={`Chọn mua ${meta?.product.name ?? line.variantId}`}
+                      onPress={() => setExcluded((previous) => previous.includes(line.variantId) ? previous.filter((id) => id !== line.variantId) : [...previous, line.variantId])}
+                      style={styles.selectLine}>
+                      <View style={[styles.selectionBox, !excluded.includes(line.variantId) && styles.selectionChecked]}>
+                        <Text style={styles.selectLabel}>{excluded.includes(line.variantId) ? '' : '✓'}</Text>
+                      </View>
+                    </Pressable>
                     <View style={styles.cartThumb}>
                       <GarmentArtwork
                         uri={meta?.product.images[0]?.url}
-                        altText={meta?.product.name || `Variant #${line.variantId}`}
+                        altText={meta?.product.name || `Mẫu #${line.variantId}`}
                         height={88}
                         hideCaption
                         frameless
@@ -154,11 +175,11 @@ export function CartScreen(): React.ReactElement {
                       </Text>
                       <Text style={styles.itemMeta}>
                         {meta
-                          ? `Size ${meta.variant.size} · Màu ${meta.variant.color} · SKU ${meta.variant.sku}`
-                          : `Variant ID: ${line.variantId}`}
+                          ? `Cỡ ${meta.variant.size} · Màu ${meta.variant.color} · Mã ${meta.variant.sku}`
+                          : `Mã biến thể: ${line.variantId}`}
                       </Text>
                       <Text style={styles.itemPrice}>
-                        Đơn giá máy chủ: {formatVnd(line.unitPrice)}
+                        Đơn giá {formatVnd(line.unitPrice)}
                       </Text>
 
                       <View style={styles.cartControls}>
@@ -205,16 +226,17 @@ export function CartScreen(): React.ReactElement {
           <FadeSlideIn delay={80} distance={12}>
             <View style={[styles.summaryCard, shadows.card]}>
               <View style={styles.rowBetween}>
-                <Text style={styles.summaryLabel}>Tạm tính (máy chủ xác thực)</Text>
-                <Text style={styles.summaryValue}>{formatVnd(cart.subtotal)}</Text>
+                <Text style={styles.summaryLabel}>Tạm tính món đã chọn</Text>
+                <Text style={styles.summaryValue}>{formatVnd(selectedSubtotal.toFixed(2))}</Text>
               </View>
               <View style={styles.rowBetween}>
-                <Text style={styles.summaryMuted}>Phí vận chuyển (Demo)</Text>
+                <Text style={styles.summaryMuted}>Phí giao hàng</Text>
                 <Text style={styles.summaryMuted}>0 ₫</Text>
               </View>
               <EditorialButton
-                label="Tiến hành thanh toán COD"
-                onPress={() => navigate({ name: 'checkout' })}
+                label={`Đặt hàng (${selected.length})`}
+                disabled={!selected.length || Object.values(busyVariants).some(Boolean)}
+                onPress={() => navigate({ name: 'checkout', variantIds: selected.map(({ variantId }) => variantId) })}
                 style={{ marginTop: spacing.sm }}
               />
             </View>
@@ -229,8 +251,8 @@ export function CartScreen(): React.ReactElement {
  * Simulated COD checkout confirmation screen supporting Idempotency-Key retries,
  * CART_CHANGED/OUT_OF_STOCK recovery, and IDEMPOTENCY_CONFLICT locking (M1-06 / M1-09).
  */
-export function CheckoutScreen(): React.ReactElement {
-  const { user, cart, refreshCart, navigate, goBack, handleApiError, showToast } = useApp();
+export function CheckoutScreen({ variantIds }: { variantIds?: EntityId[] }): React.ReactElement {
+  const { user, cart, demoOffers, refreshCart, navigate, goBack, handleApiError, showToast } = useApp();
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<EntityId | null>(null);
@@ -238,12 +260,13 @@ export function CheckoutScreen(): React.ReactElement {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => createIdempotencyKey());
-  const [frozenItems, setFrozenItems] = useState<CheckoutInput['items'] | null>(null);
+  const [pendingOrder, setPendingOrder] = useState<CheckoutInput | null>(null);
+  const submittingRef = useRef(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [conflictLocked, setConflictLocked] = useState<boolean>(false);
   const [voucherInput, setVoucherInput] = useState<string>('');
-  const [appliedVoucherNote, setAppliedVoucherNote] = useState<string | null>(null);
+
 
   /** Load latest server cart and Customer shipping addresses before checkout. */
   const loadCheckoutData = useCallback(async () => {
@@ -270,64 +293,59 @@ export function CheckoutScreen(): React.ReactElement {
     }
   }, [loadCheckoutData, user]);
 
-  const effectiveItems = useMemo(
-    () =>
-      frozenItems ??
-      cart.items.map((i) => ({
-        variantId: i.variantId,
-        quantity: i.quantity,
-      })),
-    [cart.items, frozenItems],
-  );
+  const selectedLines = cart.items.filter(({ variantId }) => !variantIds || variantIds.includes(variantId));
+  const subtotal = selectedLines.reduce((total, line) => total + Math.round(Number(line.lineTotal) * 100), 0) / 100;
+  const voucherCode = voucherInput.trim().toUpperCase();
+  const matchingOffers = demoOffers.filter((offer) => selectedLines.some(({ variantId }) => variantId === offer.variantId));
+  const matchingOffer = matchingOffers.find(({ code }) => code === voucherCode);
+  const discountedLine = selectedLines.find(({ variantId }) => variantId === matchingOffer?.variantId);
+  const discount = matchingOffer && discountedLine
+    ? (Number(discountedLine.unitPrice) - Number(demoOfferPrice({ price: discountedLine.unitPrice }, matchingOffer))) * discountedLine.quantity
+    : 0;
 
-  /** Submit COD checkout while keeping the same Idempotency-Key & payload across retries. */
-  const handlePlaceOrder = async (useNewKey = false) => {
+  /** Gửi lại đúng nội dung và mã yêu cầu khi chưa biết kết quả lượt đặt trước. */
+  const handlePlaceOrder = async () => {
+    if (submittingRef.current || conflictLocked) return;
     if (!selectedAddressId) {
       setCheckoutError('Vui lòng chọn hoặc thêm địa chỉ giao hàng.');
       return;
     }
-    if (effectiveItems.length === 0) {
-      navigate({ name: 'cart' });
+    if (!pendingOrder && (!selectedLines.length || (variantIds && selectedLines.length !== variantIds.length))) {
+      setCheckoutError('Giỏ hàng đã thay đổi. Vui lòng quay lại giỏ để chọn lại sản phẩm.');
       return;
     }
-
-    const activeKey = useNewKey ? createIdempotencyKey() : idempotencyKey;
-    if (useNewKey) {
-      setIdempotencyKey(activeKey);
-      setConflictLocked(false);
+    if (!pendingOrder && voucherCode && !/^[A-Z0-9-]{3,24}$/.test(voucherCode)) {
+      setCheckoutError('Mã giảm giá phải có 3–24 chữ cái, chữ số hoặc dấu gạch ngang.');
+      return;
     }
-    const payload: CheckoutInput = {
+    const payload: CheckoutInput = pendingOrder ?? {
       addressId: selectedAddressId,
       method: 'COD',
-      items: effectiveItems,
+      items: selectedLines.map(({ variantId, quantity }) => ({ variantId, quantity })),
+      ...(voucherCode ? { voucherCode } : {}),
     };
-    if (!frozenItems) {
-      setFrozenItems(effectiveItems);
-    }
-
+    setPendingOrder(payload);
+    submittingRef.current = true;
     setSubmitting(true);
     setCheckoutError(null);
     try {
-      const result = await fashionApi.checkoutCod(activeKey, payload);
+      const result = await fashionApi.checkoutCod(idempotencyKey, payload);
       await refreshCart();
-      showToast(
-        'success',
-        result.replayed ? 'Đã khôi phục đơn từ Idempotency-Key.' : 'Đặt đơn COD mô phỏng thành công.',
-      );
+      showToast('success', 'Đã đặt hàng thành công.');
       navigate({ name: 'order-success', order: result.order, replayed: result.replayed });
     } catch (err) {
-      const msg = handleApiError(err, 'Không thể đặt hàng.');
-      setCheckoutError(msg);
+      setCheckoutError(handleApiError(err, 'Không thể đặt hàng.'));
       if (err instanceof ApiClientError) {
-        if (err.code === 'CART_CHANGED' || err.code === 'OUT_OF_STOCK') {
-          setFrozenItems(null);
+        if (err.code === 'IDEMPOTENCY_CONFLICT') {
+          setConflictLocked(true);
+        } else if ([400, 404, 409].includes(err.status)) {
+          setPendingOrder(null);
           setIdempotencyKey(createIdempotencyKey());
           await refreshCart();
-        } else if (err.code === 'IDEMPOTENCY_CONFLICT') {
-          setConflictLocked(true);
         }
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -337,7 +355,7 @@ export function CheckoutScreen(): React.ReactElement {
       <View style={styles.pagePad}>
         <StateCard
           kind="error"
-          title="Cần đăng nhập Customer"
+          title="Bạn cần đăng nhập"
           actionLabel="Đăng nhập"
           onAction={() => navigate({ name: 'auth', mode: 'login' })}
         />
@@ -348,7 +366,7 @@ export function CheckoutScreen(): React.ReactElement {
   if (loading) {
     return (
       <View style={styles.pagePad}>
-        <StateCard kind="loading" title="Đang chuẩn bị thông tin checkout COD..." />
+        <StateCard kind="loading" title="Đang tải thông tin đặt hàng…" />
       </View>
     );
   }
@@ -367,7 +385,7 @@ export function CheckoutScreen(): React.ReactElement {
     );
   }
 
-  if (cart.items.length === 0 && !frozenItems) {
+  if (selectedLines.length === 0 && !pendingOrder) {
     return (
       <View style={styles.pagePad}>
         <StateCard
@@ -385,17 +403,16 @@ export function CheckoutScreen(): React.ReactElement {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.rowBetween}>
         <EditorialButton label="Quay lại giỏ" variant="secondary" compact onPress={goBack} />
-        <StatusBadge label="COD mô phỏng (Demo)" tone="accent" />
+        <StatusBadge label="Thu tiền khi nhận hàng" tone="accent" />
       </View>
 
-      <Text style={styles.title}>Xác nhận đặt hàng COD</Text>
+      <Text style={styles.title}>Xác nhận đặt hàng</Text>
 
       <FadeSlideIn distance={12}>
         <View style={[styles.noticeBox, shadows.soft]}>
-          <Text style={styles.noticeTitle}>Lưu ý thanh toán mô phỏng (P0)</Text>
+          <Text style={styles.noticeTitle}>Thanh toán khi nhận hàng</Text>
           <Text style={styles.noticeBody}>
-            Đơn hàng dùng phương thức COD mô phỏng (không thu tiền thật, không nhập thẻ). Đơn mới có
-            trạng thái PENDING và thanh toán UNPAID cho tới khi Admin xác nhận giao và thu COD.
+            Đây là đơn thử nghiệm thu tiền khi nhận hàng. Đơn mới sẽ chờ cửa hàng xác nhận.
           </Text>
         </View>
       </FadeSlideIn>
@@ -427,7 +444,7 @@ export function CheckoutScreen(): React.ReactElement {
                 return (
                   <InteractiveCard
                     key={addr.id}
-                    onPress={() => setSelectedAddressId(addr.id)}
+                    onPress={() => { if (!pendingOrder) setSelectedAddressId(addr.id); }}
                     style={[styles.addrPick, active && styles.addrPickActive]}
                   >
                     <View style={styles.rowBetween}>
@@ -453,7 +470,7 @@ export function CheckoutScreen(): React.ReactElement {
       <FadeSlideIn delay={90} distance={12}>
         <View style={[styles.summaryCard, shadows.card]}>
           <Text style={styles.sectionHeading}>Tóm tắt đơn hàng</Text>
-          {cart.items.map((item) => (
+          {selectedLines.map((item) => (
             <View key={item.variantId} style={styles.rowBetween}>
               <Text style={styles.itemMeta}>
                 Biến thể #{item.variantId} × {item.quantity}
@@ -464,49 +481,27 @@ export function CheckoutScreen(): React.ReactElement {
           <View style={styles.divider} />
           <View style={styles.rowBetween}>
             <Text style={styles.summaryMuted}>Tạm tính</Text>
-            <Text style={styles.summaryMuted}>{formatVnd(cart.subtotal)}</Text>
+            <Text style={styles.summaryMuted}>{formatVnd(subtotal.toFixed(2))}</Text>
           </View>
           <View style={styles.rowBetween}>
-            <Text style={styles.summaryMuted}>Phí giao hàng (Demo)</Text>
+            <Text style={styles.summaryMuted}>Phí giao hàng</Text>
             <Text style={styles.summaryMuted}>0 ₫</Text>
           </View>
           <View style={styles.rowBetween}>
-            <Text style={styles.summaryLabel}>Tổng thanh toán COD</Text>
-            <Text style={styles.summaryValue}>{formatVnd(cart.subtotal)}</Text>
+            <Text style={styles.summaryLabel}>Tổng dự kiến khi nhận hàng</Text>
+            <Text style={styles.summaryValue}>{formatVnd((subtotal - discount).toFixed(2))}</Text>
           </View>
-          {fashionApi.isMockMode() ? (
-            <>
-              <View style={styles.divider} />
-              <FieldInput
-                label="Mã ưu đãi / Voucher (P1 Preview)"
-                value={voucherInput}
-                onChangeText={setVoucherInput}
-                autoCapitalize="characters"
-                placeholder="Nhập HELLO, FREESHIP, SOI50K hoặc SOI50..."
-              />
-              <View style={styles.rowBetween}>
-                <EditorialButton
-                  label="Kiểm tra mã"
-                  variant="secondary"
-                  compact
-                  onPress={() => {
-                    const code = voucherInput.trim().toUpperCase();
-                    const match = DEMO_VOUCHERS.find((v) => v.code === code);
-                    if (match) {
-                      setAppliedVoucherNote(
-                        `Mã ${match.code}: ${match.description}. (Lưu ý: OpenAPI MVP A tính tổng server nguyên giá, voucher áp dụng từ P1-02).`,
-                      );
-                    } else {
-                      setAppliedVoucherNote('Mã không hợp lệ. Thử HELLO, FREESHIP, SOI50K hoặc SOI50.');
-                    }
-                  }}
-                />
-                {appliedVoucherNote ? (
-                  <Text style={[styles.summaryMuted, { flex: 1 }]}>{appliedVoucherNote}</Text>
-                ) : null}
-              </View>
-            </>
-          ) : null}
+          {discount > 0 ? <Text style={styles.summaryMuted}>Đã giảm {formatVnd(discount.toFixed(2))}</Text> : null}
+          <FieldInput label="Mã giảm giá" value={voucherInput} onChangeText={setVoucherInput}
+            maxLength={24} autoCapitalize="characters" editable={!pendingOrder}
+            placeholder="Nhập mã hoặc chọn mã bên dưới" />
+          <View style={styles.rowBetween}>
+            {matchingOffers.map(({ code, percent }) => <EditorialButton key={code} compact
+              label={`${code} · giảm ${percent}%`} disabled={Boolean(pendingOrder)}
+              variant={voucherCode === code ? 'primary' : 'secondary'} onPress={() => setVoucherInput(code)} />)}
+            {!matchingOffers.length && !pendingOrder ? <EditorialButton label="Xem mã giảm giá" compact
+              variant="ghost" onPress={() => navigate({ name: 'catalog', view: 'offers' })} /> : null}
+          </View>
         </View>
       </FadeSlideIn>
 
@@ -527,25 +522,11 @@ export function CheckoutScreen(): React.ReactElement {
 
       <View style={styles.checkoutActions}>
         <EditorialButton
-          label={
-            conflictLocked
-              ? 'Key bị xung đột — Tạo key mới để đặt'
-              : checkoutError && frozenItems
-                ? 'Thử lại cùng Idempotency-Key'
-                : 'Đặt hàng COD mô phỏng'
-          }
+          label={pendingOrder ? 'Thử lại đơn đã gửi' : 'Xác nhận đặt hàng'}
           loading={submitting}
           disabled={addresses.length === 0 || conflictLocked}
-          onPress={() => void handlePlaceOrder(false)}
+          onPress={() => void handlePlaceOrder()}
         />
-        {checkoutError && !conflictLocked ? (
-          <EditorialButton
-            label="Đặt lại với Idempotency-Key mới"
-            variant="secondary"
-            disabled={submitting}
-            onPress={() => void handlePlaceOrder(true)}
-          />
-        ) : null}
       </View>
     </ScrollView>
   );
@@ -567,19 +548,19 @@ export function OrderSuccessScreen({
         <View style={[styles.summaryCard, shadows.lifted]}>
           <View style={styles.rowBetween}>
             <StatusBadge
-              label={replayed ? '200 Replay (Idempotent)' : '201 Đã tạo đơn'}
+              label={replayed ? 'Đã xác nhận đơn đã gửi' : 'Đã tạo đơn'}
               tone="success"
             />
-            <StatusBadge label="COD mô phỏng" tone="accent" />
+            <StatusBadge label="Trả khi nhận hàng" tone="accent" />
           </View>
           <Text style={styles.title}>Đặt hàng thành công · Đơn #{order.id}</Text>
           <Text style={styles.noticeBody}>
             Đơn hàng đã được ghi nhận lúc {formatDateTime(order.createdAt)}. Trạng thái hiện tại:{' '}
-            {order.status} · Thanh toán: {order.paymentStatus}.
+            {getOrderStatusLabel(order.status)} · {getPaymentStatusLabel(order.paymentStatus)}.
           </Text>
 
           <View style={styles.divider} />
-          <Text style={styles.sectionHeading}>Người nhận (Snapshot bất biến)</Text>
+          <Text style={styles.sectionHeading}>Thông tin người nhận</Text>
           <Text style={styles.itemName}>{order.address.name}</Text>
           <Text style={styles.itemMeta}>{order.address.phone}</Text>
           <Text style={styles.addrBody}>{order.address.addressText}</Text>
@@ -606,7 +587,7 @@ export function OrderSuccessScreen({
               onPress={() => navigate({ name: 'order-detail', orderId: order.id })}
             />
             <EditorialButton
-              label="Tiếp tục xem catalog"
+              label="Tiếp tục mua sắm"
               variant="secondary"
               onPress={() => navigate({ name: 'catalog' })}
             />
@@ -642,6 +623,13 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     alignItems: 'center',
   },
+  selectLine: { minWidth: 34, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  selectionBar: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm,
+    padding: spacing.sm, backgroundColor: colors.accentSoft, borderRadius: radius.sm },
+  selectionBox: { width: 23, height: 23, borderWidth: 1, borderColor: colors.borderStrong,
+    alignItems: 'center', justifyContent: 'center', borderRadius: 5, backgroundColor: colors.surface },
+  selectionChecked: { borderColor: colors.accent, backgroundColor: colors.accent },
+  selectLabel: { color: colors.surface, fontSize: 16, fontWeight: '800' },
   cartThumb: { width: 76 },
   cartInfo: { flex: 1, minWidth: 180, gap: 4 },
   itemName: { fontFamily: typography.sans, fontSize: 15, fontWeight: '600', color: colors.ink },

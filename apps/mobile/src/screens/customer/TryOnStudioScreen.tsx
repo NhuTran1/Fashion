@@ -512,7 +512,7 @@ export function TryOnStudioScreen({
           <EditorialButton label="‹ Quay lại" variant="secondary" compact onPress={goBack} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.pageTitle, { color: palette.ink }]}>
-              Phòng Thử Đồ AI — SỞI Studio
+              Phòng Thử Đồ AI — NS
             </Text>
             <Text style={[styles.pageSub, { color: palette.muted }]}>
               Xem thử trang phục từ cửa hàng trên ảnh của bạn.

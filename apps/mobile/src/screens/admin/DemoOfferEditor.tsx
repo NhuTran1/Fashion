@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import { fashionApi } from '../../api/client';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { EditorialButton, FieldInput } from '../../components/UiPrimitives';
 import { demoOfferPrice, isDemoOffer } from '../../mock/demoMerchandising';
@@ -14,43 +15,63 @@ export function DemoOfferEditor({ productId, variant }: { productId: EntityId; v
   const [code, setCode] = useState(existing?.code ?? '');
   const [percent, setPercent] = useState(existing ? String(existing.percent) : '');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [days, setDays] = useState('30');
+  const [limit, setLimit] = useState('100');
+  const mock = fashionApi.isMockMode();
+  useEffect(() => {
+    setCode(existing?.code ?? '');
+    setPercent(existing ? String(existing.percent) : '');
+    setLimit(String(existing?.maxUses ?? 100));
+  }, [existing]);
   if (user?.role !== 'ADMIN') return null;
 
-  /** Chỉ lưu mã hợp lệ và duy nhất trong dữ liệu trình diễn. */
-  const save = () => {
-    const offer = { sku: variant.sku, productId, code: code.trim().toUpperCase(), percent: Number(percent) };
-    if (!isDemoOffer(offer) || !/^\d+$/.test(percent)) {
-      setError('Mã dùng 3–24 ký tự A–Z, 0–9 hoặc dấu gạch ngang. Mức giảm từ 1% đến 90%.');
+  /** Cập nhật mã cho biến thể rồi đồng bộ lại giao diện quản trị. */
+  const save = async (remove = false) => {
+    const offer = { sku: variant.sku, productId, variantId: variant.id, code: code.trim().toUpperCase(), percent: Number(percent) };
+    if (!remove && (!isDemoOffer(offer) || !/^\d+$/.test(percent) ||
+      (!mock && (!/^\d+$/.test(days) || Number(days) < 1 || Number(days) > 365 ||
+        !/^\d+$/.test(limit) || Number(limit) < 1 || Number(limit) > 100000)))) {
+      setError('Kiểm tra mã, mức giảm 1–90%, thời hạn 1–365 ngày và giới hạn 1–100.000 lượt.');
       return;
     }
-    if (demoOffers.some((item) => item.sku !== variant.sku && item.code === offer.code)) {
-      setError('Mã này đã gắn với một SKU khác.');
-      return;
-    }
-    updateDemoOffer(variant.sku, offer);
-    setCode(offer.code);
-    setPercent(String(offer.percent));
+    setBusy(true);
     setError('');
-    showToast('success', 'Đã lưu mã demo ' + offer.code + '.');
+    try {
+      if (remove) {
+        if (!mock) await fashionApi.removeOffer(variant.id);
+        updateDemoOffer(variant.sku);
+      } else {
+        const saved = mock ? offer : await fashionApi.saveOffer(variant.id, {
+          code: offer.code, percent: offer.percent, validDays: Number(days), maxUses: Number(limit),
+        });
+        updateDemoOffer(variant.sku, saved);
+      }
+      showToast('success', remove ? 'Đã gỡ mã giảm giá.' : 'Đã lưu mã ' + offer.code + '.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể cập nhật mã giảm giá.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return <View style={styles.panel}>
-    <Text style={styles.title}>Khuyến mãi demo · {variant.sku}</Text>
-    <Text style={styles.muted}>Mã minh họa hiển thị trên trang Giảm giá của trình duyệt này khi SKU đang bán và còn hàng. Tổng tiền đơn vẫn dùng giá niêm yết.</Text>
+    <Text style={styles.title}>Mã giảm giá · {variant.sku}</Text>
+    <Text style={styles.muted}>Khách có thể dùng mã khi chọn đúng màu và cỡ còn hàng.</Text>
     {existing ? <Text style={styles.saved}>Đang hiển thị {existing.code} · −{existing.percent}% · {formatVnd(demoOfferPrice(variant, existing))}</Text> : null}
     <View style={styles.row}>
-      <View style={styles.field}><FieldInput label="Mã ưu đãi SKU" value={code} onChangeText={setCode} maxLength={24} placeholder="Ví dụ SOI-HE20" /></View>
+      <View style={styles.field}><FieldInput label="Mã ưu đãi SKU" value={code} onChangeText={setCode} maxLength={24} placeholder="Ví dụ NS-HE20" /></View>
       <View style={styles.field}><FieldInput label="Mức giảm (%)" value={percent} onChangeText={setPercent} maxLength={2} keyboardType="number-pad" /></View>
     </View>
+    {!mock ? <View style={styles.row}>
+      <View style={styles.field}><FieldInput label="Hiệu lực từ hôm nay (ngày)" value={days} onChangeText={setDays} keyboardType="number-pad" /></View>
+      <View style={styles.field}><FieldInput label="Tổng lượt dùng" value={limit} onChangeText={setLimit} keyboardType="number-pad" /></View>
+    </View> : null}
+    {existing?.expiresAt ? <Text style={styles.muted}>Hết hạn {new Date(existing.expiresAt).toLocaleDateString('vi-VN')} · Đã dùng {existing.uses}/{existing.maxUses} lượt</Text> : null}
     {error ? <Text accessibilityRole="alert" style={{ color: colors.danger }}>{error}</Text> : null}
     <View style={styles.row}>
-      <EditorialButton label="Lưu ưu đãi demo" compact onPress={save} />
-      {existing ? <EditorialButton label="Gỡ ưu đãi demo" compact variant="secondary" onPress={() => {
-        updateDemoOffer(variant.sku);
-        setCode('');
-        setPercent('');
-        setError('');
-      }} /> : null}
+      <EditorialButton label="Lưu mã" compact loading={busy} onPress={() => void save()} />
+      {existing ? <EditorialButton label="Gỡ mã" compact disabled={busy} variant="secondary" onPress={() => void save(true)} /> : null}
     </View>
   </View>;
 }

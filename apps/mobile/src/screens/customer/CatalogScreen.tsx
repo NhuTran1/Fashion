@@ -23,7 +23,7 @@ import { QuickViewModal } from '../../components/QuickViewModal';
 import { EditorialButton, GarmentArtwork, StateCard } from '../../components/UiPrimitives';
 import { OfferGrid, StorefrontFooter, matchDemoOffers } from './StorefrontMerchandising';
 import { VoucherStrip } from '../../components/VoucherStrip';
-import { useApp } from '../../state/AppContext';
+import { useApp, type AssistantPick } from '../../state/AppContext';
 import {
   colors,
   radius,
@@ -34,17 +34,36 @@ import {
 } from '../../theme/tokens';
 import { findProductImageForColor } from '../../utils/product-images';
 import { ApiClientError, CatalogFacets, Category, EntityId, Product, ProductAudience, ProductSort } from '../../types/api';
-import { formatVnd, getLowestActivePrice, getTotalActiveStock } from '../../utils/format';
+import { displayProductName, formatVnd, getLowestActivePrice, getTotalActiveStock } from '../../utils/format';
 
-const AUDIENCES: Record<ProductAudience, string> = { MEN: 'Nam', WOMEN: 'Nữ', UNISEX: 'Unisex' };
+const AUDIENCES: Record<ProductAudience, string> = { MEN: 'Nam', WOMEN: 'Nữ', UNISEX: 'Cho cả nam và nữ' };
 const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', 'XXL', '3XL', 'XXXL'];
 const SORT_OPTIONS: Array<{ value: ProductSort; label: string }> = [
+  { value: 'POPULAR', label: 'Nổi bật nhất' },
   { value: 'NEWEST', label: 'Mới nhất' },
   { value: 'PRICE_ASC', label: 'Giá tăng dần' },
   { value: 'PRICE_DESC', label: 'Giá giảm dần' },
 ];
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
+
+/** Đọc lại sản phẩm công khai và chỉ giữ các biến thể còn hàng mà trợ lý đã chọn. */
+async function fetchAssistantPicks(picks: AssistantPick[]) {
+  const results = await Promise.all(picks.map(async ({ productId, variantIds }) => {
+    try {
+      const product = await fashionApi.getProduct(productId);
+      const selected = new Set(variantIds);
+      const variants = product.variants.filter(({ id, status, stockQuantity }) =>
+        selected.has(id) && status === 'ACTIVE' && stockQuantity > 0);
+      return variants.length ? { ...product, variants } : undefined;
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 404) return undefined;
+      throw error;
+    }
+  }));
+  const items = results.filter((product): product is Product => product !== undefined);
+  return { items, total: items.length, page: 1 };
+}
 
 /**
  * Full-screen Fashion Storefront supporting:
@@ -55,13 +74,19 @@ const USE_NATIVE_DRIVER = Platform.OS !== 'web';
  */
 export function CatalogScreen({
   viewMode = 'home',
-  externalSearch,
+  initialQuery,
   initialCategoryId,
+  initialAudience,
+  assistantPicks,
+  season,
   onOpenChat,
 }: {
   viewMode?: 'home' | 'products' | 'offers';
   initialCategoryId?: EntityId;
-  externalSearch?: { q: string; nonce: number } | null;
+  initialAudience?: ProductAudience;
+  assistantPicks?: AssistantPick[];
+  season?: 'summer' | 'winter';
+  initialQuery?: string;
   onOpenChat: () => void;
 }): React.ReactElement {
   const { user, navigate, refreshCart, handleApiError, showToast, recentlyViewed, demoOffers } = useApp();
@@ -69,22 +94,23 @@ export function CatalogScreen({
 
   const isDesktop = width >= 920;
   const isCompact = width < 768;
+  const showingAssistantPicks = Boolean(assistantPicks?.length);
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [allActiveProducts, setAllActiveProducts] = useState<Product[]>([]);
   const [facets, setFacets] = useState<CatalogFacets>();
-  const [audience, setAudience] = useState<ProductAudience>();
+  const [audience, setAudience] = useState<ProductAudience | undefined>(initialAudience);
   const [total, setTotal] = useState<number>(0);
   const [page, setPage] = useState<number>(1);
   const pageSize = 8;
 
-  const [searchInput, setSearchInput] = useState<string>('');
+  const [searchInput, setSearchInput] = useState<string>(initialQuery ?? '');
   const [suggestions, setSuggestions] = useState<Array<{ id: EntityId; name: string }>>([]);
   const [recommended, setRecommended] = useState<Product[]>([]);
   const [bestSellers, setBestSellers] = useState<Product[]>([]);
   const featured = allActiveProducts.find((item) => item.images.length);
-  const [appliedQ, setAppliedQ] = useState<string>('');
+  const [appliedQ, setAppliedQ] = useState<string>(initialQuery ?? '');
   const [selectedCategoryId, setSelectedCategoryId] = useState<EntityId | undefined>(initialCategoryId);
   const [selectedSize, setSelectedSize] = useState<string | undefined>(undefined);
   const [selectedColor, setSelectedColor] = useState<string | undefined>(undefined);
@@ -97,7 +123,7 @@ export function CatalogScreen({
   const [minRating, setMinRating] = useState<number>();
   const [sort, setSort] = useState<ProductSort>('NEWEST');
 
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(width >= 920 && viewMode === "products");
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(width >= 920 && viewMode === "products" && !showingAssistantPicks);
   const [quickAddBusyId, setQuickAddBusyId] = useState<EntityId | null>(null);
   const [quickViewState, setQuickViewState] = useState<{
     product: Product;
@@ -113,23 +139,7 @@ export function CatalogScreen({
   const catScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const catScrollX = useRef<number>(0);
 
-  useEffect(() => {
-    if (externalSearch) {
-      setSearchInput(externalSearch.q);
-      setAppliedQ(externalSearch.q);
-      setSelectedCategoryId(undefined);
-      setAudience(undefined);
-      setSelectedSize(undefined);
-      setSelectedColor(undefined);
-      setPriceInput({ min: '', max: '' });
-      setPriceRange({ min: '', max: '' });
-      setPriceError(false);
-      setMaterialInput('');
-      setMaterial('');
-      setMinRating(undefined);
-      setInStock(false);
-    }
-  }, [externalSearch]);
+
 
   useEffect(() => {
     const q = searchInput.trim().slice(0, 100);
@@ -224,7 +234,7 @@ export function CatalogScreen({
       if (!append) setLoading(true);
       setError(null);
       try {
-        const res = await fashionApi.listProducts({
+        const res = assistantPicks?.length ? await fetchAssistantPicks(assistantPicks) : await fashionApi.listProducts({
           page: targetPage,
           pageSize,
           q: appliedQ || undefined,
@@ -238,6 +248,7 @@ export function CatalogScreen({
           material: material || undefined,
           minRating,
           sort,
+          season,
         });
         if (request !== catalogRequest.current) return;
         setProducts((prev) => (append ? [...prev, ...res.items] : res.items));
@@ -254,7 +265,7 @@ export function CatalogScreen({
         }
       }
     },
-    [appliedQ, audience, handleApiError, inStock, material, minRating, priceRange, selectedCategoryId, selectedColor, selectedSize, sort],
+    [appliedQ, assistantPicks, audience, handleApiError, inStock, material, minRating, priceRange, season, selectedCategoryId, selectedColor, selectedSize, sort],
   );
 
   useEffect(() => {
@@ -267,6 +278,10 @@ export function CatalogScreen({
 
   /** Clear all active search, category, size, color, and sort filters. */
   const clearFilters = () => {
+    if (showingAssistantPicks) {
+      navigate({ name: 'catalog', view: 'products' });
+      return;
+    }
     setSearchInput('');
     setAppliedQ('');
     setSelectedCategoryId(undefined);
@@ -300,7 +315,7 @@ export function CatalogScreen({
     }
     const firstAvailable = choices[0];
     if (!user) {
-      showToast('info', 'Vui lòng đăng nhập Customer để thêm sản phẩm vào giỏ hàng.');
+      showToast('info', 'Vui lòng đăng nhập để thêm sản phẩm vào giỏ.');
       navigate({ name: 'auth', mode: 'login' });
       return;
     }
@@ -353,7 +368,8 @@ export function CatalogScreen({
   }
   const newest = [...new Map([...newestByCategory.values(), ...allActiveProducts].map((product) => [product.id, product])).values()].slice(0, 8);
   const collections = [
-    { slug: 'ao-thun-polo', title: 'Mặc hằng ngày', shade: '#e5eee5' },
+    { slug: 'ao-thun-polo', title: 'Thời trang mùa hè', shade: '#fbedd4', season: 'summer' as const },
+    { slug: 'ao-khoac-ao-len', title: 'Thời trang mùa đông', shade: '#e3eaf4', season: 'winter' as const },
     { slug: 'quan-jeans-quan-dai', title: 'Denim và những chiếc quần dễ phối', shade: '#e3eaf4' },
     { slug: 'vay-va-dam', title: 'Váy cho những buổi hẹn', shade: '#f3e6e1' },
   ].flatMap((collection) => {
@@ -464,13 +480,13 @@ export function CatalogScreen({
           <Text style={styles.sidebarBoxHeaderText}>BỘ LỌC SẢN PHẨM</Text>
         </View>
         <View style={styles.sidebarBoxContent}>
-          <Text style={styles.subLabel}>TÌM THEO TÊN HOẶC SKU</Text>
+          <Text style={styles.subLabel}>TÌM THEO TÊN HOẶC MÃ</Text>
           <View style={styles.searchInputWrap}>
             <TextInput
               value={searchInput}
               onChangeText={setSearchInput}
               onSubmitEditing={() => setAppliedQ(searchInput.trim())}
-              placeholder="Áo linen, denim, SKU..."
+              placeholder="Áo sơ mi, quần bò, mã sản phẩm…"
               placeholderTextColor={colors.muted}
               style={styles.searchInput}
               returnKeyType="search"
@@ -619,14 +635,14 @@ export function CatalogScreen({
         style={styles.container}
         contentContainerStyle={[styles.content, isCompact && styles.contentMobile]}
       >
-        {viewMode === 'products' ? (
+        {viewMode === 'products' && !showingAssistantPicks && !season ? (
           /* Dedicated "Sản phẩm" Page Banner */
           <FadeSlideIn distance={12} duration={340}>
             <View style={[styles.productsBanner, isCompact && styles.productsBannerMobile, shadows.card]}>
               <Text
                 style={[styles.productsBannerTitle, isCompact && styles.productsBannerTitleMobile]}
               >
-                {selectedCategoryName ? selectedCategoryName : 'Tất cả sản phẩm'}
+                {selectedCategoryName ?? 'Tất cả sản phẩm'}
               </Text>
               <View style={styles.breadcrumbBar}>
                 <Pressable onPress={() => navigate({ name: 'catalog', view: 'home' })}>
@@ -875,14 +891,14 @@ export function CatalogScreen({
         {viewMode === 'offers' || (viewMode === 'home' && activeFilterCount === 0 && offers.length > 0) ? (
           <View style={styles.offerSection}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionHeading}>Sản phẩm giảm giá</Text>
+              <Text style={styles.sectionHeading}>Mã giảm giá</Text>
               {viewMode === 'home' ? <EditorialButton label="Xem mọi ưu đãi" variant="secondary" compact
                 onPress={() => navigate({ name: 'catalog', view: 'offers' })} /> : null}
             </View>
-            <Text style={styles.offerNote}>Ưu đãi demo theo màu và size. Giỏ hàng tính giá niêm yết.</Text>
+            <Text style={styles.offerNote}>Chọn đúng màu và cỡ ghi trên thẻ, rồi nhập mã khi đặt hàng.</Text>
             {offers.length ? <OfferGrid items={viewMode === 'home' ? offers.slice(0, 4) : offers} navigate={navigate} width={width} />
               : spotlightLoading || offerLoading ? <StateCard kind="loading" title="Đang tải ưu đãi" />
-              : <StateCard kind="empty" title="Chưa có ưu đãi demo đang còn hàng" actionLabel="Mua sắm tiếp"
+              : <StateCard kind="empty" title="Hiện chưa có mã giảm giá dùng được" actionLabel="Mua sắm tiếp"
                 onAction={() => navigate({ name: 'catalog', view: 'products' })} />}
           </View>
         ) : null}
@@ -891,9 +907,9 @@ export function CatalogScreen({
           <View style={styles.sectionBlock}>
             <Text style={styles.sectionHeading}>Khám phá theo phong cách</Text>
             <View style={styles.homeProductGrid}>
-              {collections.map(({ category, title, image, shade }) => (
+              {collections.map(({ category, title, image, shade, season: collectionSeason }) => (
                 <Pressable key={category.id} accessibilityRole="button" accessibilityLabel={title}
-                  onPress={() => navigate({ name: 'catalog', view: 'products', categoryId: category.id })}
+                  onPress={() => navigate({ name: 'catalog', view: 'products', ...(collectionSeason ? { season: collectionSeason } : { categoryId: category.id }) })}
                   style={[styles.collectionCard, { backgroundColor: shade, width: width >= 735 ? '32%' : '100%' }]}>
                   <View style={styles.collectionCopy}>
                     <Text style={styles.collectionTitle}>{title}</Text>
@@ -914,14 +930,19 @@ export function CatalogScreen({
           <View style={styles.toolbarTop}>
             <View style={styles.toolbarMeta}>
               <Text style={[styles.allProductsTitle, isCompact && styles.allProductsTitleMobile]}>
-                {appliedQ ? `Kết quả cho “${appliedQ}”` : 'Tất cả sản phẩm'}
+                {showingAssistantPicks ? 'Sản phẩm trợ lý gợi ý'
+                  : appliedQ ? `Kết quả cho “${appliedQ}”`
+                    : season ? `Thời trang mùa ${season === 'summer' ? 'hè' : 'đông'}${audience ? ' · ' + AUDIENCES[audience] : ''}`
+                      : 'Tất cả sản phẩm'}
               </Text>
               <Text style={styles.resultCount}>
                 {loading ? 'Đang tải...' : `${total} sản phẩm`}
               </Text>
             </View>
 
-            <View style={styles.toolbarRightActions}>
+            {showingAssistantPicks ? (
+              <EditorialButton label="Xem tất cả sản phẩm" compact variant="secondary" onPress={clearFilters} />
+            ) : <View style={styles.toolbarRightActions}>
               <Pressable
                 onPress={() => setSidebarOpen((open) => !open)}
                 style={[styles.toggleSidebarBtn, sidebarOpen && styles.toggleSidebarBtnActive]}
@@ -933,10 +954,10 @@ export function CatalogScreen({
                   {!sidebarOpen && activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
                 </Text>
               </Pressable>
-            </View>
+            </View>}
           </View>
 
-          {isCompact ? (
+          {!showingAssistantPicks && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View style={styles.mobileSortStrip}>
                 {SORT_OPTIONS.map((opt) => (
@@ -949,7 +970,7 @@ export function CatalogScreen({
                 ))}
               </View>
             </ScrollView>
-          ) : null}
+          )}
 
           {activeFilterCount > 0 ? (
             <View style={styles.activeFilterRow}>
@@ -977,7 +998,7 @@ export function CatalogScreen({
               {minRating ? <ActiveFilterTag label={'Từ ' + minRating + ' sao'} onRemove={() => setMinRating(undefined)} /> : null}
               {selectedSize ? (
                 <ActiveFilterTag
-                  label={`Size: ${selectedSize}`}
+                  label={`Cỡ: ${selectedSize}`}
                   onRemove={() => setSelectedSize(undefined)}
                 />
               ) : null}
@@ -1014,7 +1035,7 @@ export function CatalogScreen({
         ) : error && products.length === 0 ? (
           <StateCard
             kind="error"
-            title="Không thể tải catalog"
+            title="Không thể tải danh sách sản phẩm"
             message={error}
             actionLabel="Thử lại"
             onAction={() => void fetchProducts(1, false)}
@@ -1023,8 +1044,9 @@ export function CatalogScreen({
           <StateCard
             kind="empty"
             title="Không có sản phẩm phù hợp"
-            message="Hãy điều chỉnh từ khóa hoặc xóa bộ lọc hiện tại để xem lại toàn bộ thiết kế."
-            actionLabel="Xóa bộ lọc"
+            message={showingAssistantPicks ? 'Các mẫu được gợi ý hiện không còn hàng. Bạn có thể xem sản phẩm khác.' :
+              'Hãy điều chỉnh từ khóa hoặc xóa bộ lọc hiện tại để xem lại toàn bộ sản phẩm.'}
+            actionLabel={showingAssistantPicks ? 'Xem tất cả sản phẩm' : 'Xóa bộ lọc'}
             onAction={clearFilters}
           />
         ) : (
@@ -1050,13 +1072,14 @@ export function CatalogScreen({
                       : undefined;
                 return (
                   <FadeSlideIn
-                    key={product.id}
+                    key={product.id + ':' + (selectedColor ?? '')}
                     delay={Math.min(idx * 40, 200)}
                     distance={14}
                     style={{ width: cardWidthPercent }}
                   >
                     <ProductPortraitCard
                       product={product}
+                      initialColor={selectedColor}
                       compactCard={isCompact}
                       cardStyle={{ width: '100%' }}
                       badgeText={badgeText}
@@ -1064,7 +1087,10 @@ export function CatalogScreen({
                       badgeTextColor="#FFFFFF"
                       busy={quickAddBusyId === product.id}
                       onOpenDetail={(color) =>
-                        navigate({ name: 'product', productId: product.id, initialColor: color })
+                        navigate({
+                          name: 'product', productId: product.id, initialColor: color,
+                          initialVariantId: showingAssistantPicks ? product.variants.find((variant) => variant.color === color)?.id : undefined,
+                        })
                       }
                       onQuickView={(color) => setQuickViewState({ product, color })}
                       onQuickAdd={(color) => void handleQuickAddToCart(product, color)}
@@ -1119,7 +1145,7 @@ export function CatalogScreen({
       ) : null}
 
       {/* Floating Right-Edge Handle Tab on Desktop only (Mobile uses clean inline filter pill without blocking products) */}
-      {!sidebarOpen && isDesktop && viewMode === 'products' ? (
+      {!sidebarOpen && isDesktop && viewMode === 'products' && !showingAssistantPicks ? (
         <Pressable
           onPress={() => setSidebarOpen(true)}
           style={[styles.edgeReopenHandle, shadows.lifted]}
@@ -1183,6 +1209,7 @@ export function CatalogScreen({
  */
 function ProductPortraitCard({
   product,
+  initialColor,
   compactCard = false,
   cardStyle,
   badgeText,
@@ -1194,6 +1221,7 @@ function ProductPortraitCard({
   onQuickAdd,
 }: {
   product: Product;
+  initialColor?: string;
   compactCard?: boolean;
   cardStyle?: object;
   badgeText?: string;
@@ -1204,9 +1232,11 @@ function ProductPortraitCard({
   onQuickView: (selectedColor?: string) => void;
   onQuickAdd: (selectedColor?: string) => void;
 }): React.ReactElement {
-  const uniqueColors = Array.from(new Set(product.variants.map((v) => v.color)));
-  const uniqueSizes = Array.from(new Set(product.variants.map((v) => v.size)));
-  const [selectedColor, setSelectedColor] = useState<string | undefined>(uniqueColors[0]);
+  const activeVariants = product.variants.filter(({ status }) => status === 'ACTIVE');
+  const uniqueColors = [...new Set(activeVariants.map(({ color }) => color))];
+  const [selectedColor, setSelectedColor] = useState<string | undefined>(() =>
+    initialColor && uniqueColors.includes(initialColor) ? initialColor
+      : activeVariants.find(({ stockQuantity }) => stockQuantity > 0)?.color ?? uniqueColors[0]);
   const [hovered, setHovered] = useState(false);
 
   const hoverAnim = useRef(new Animated.Value(0)).current;
@@ -1219,12 +1249,13 @@ function ProductPortraitCard({
     }).start();
   }, [hoverAnim, hovered]);
 
-  const colorVariant = selectedColor
-    ? product.variants.find((v) => v.color === selectedColor && v.status === 'ACTIVE')
-    : undefined;
-  const displayPrice = colorVariant ? colorVariant.price : getLowestActivePrice(product);
-  const totalStock = getTotalActiveStock(product);
-  const cardImage = (selectedColor && findProductImageForColor(product.images, selectedColor)) || product.images[0];
+  const colorVariants = activeVariants.filter(({ color }) => color === selectedColor);
+  const displayedVariants = colorVariants.length ? colorVariants : activeVariants;
+  const totalStock = displayedVariants.reduce((total, variant) => total + variant.stockQuantity, 0);
+  const uniqueSizes = [...new Set(displayedVariants.map(({ size }) => size))];
+  const displayPrice = getLowestActivePrice({ ...product, variants: displayedVariants });
+  const matchingImage = selectedColor ? findProductImageForColor(product.images, selectedColor) : undefined;
+  const cardImage = matchingImage ?? product.images[0];
 
   return (
     <View
@@ -1323,29 +1354,31 @@ function ProductPortraitCard({
             style={[styles.cardTitle, compactCard && styles.cardTitleCompact]}
             numberOfLines={2}
           >
-            {product.name}
+            {displayProductName(product.name)}
           </Text>
         </Pressable>
 
         {!compactCard ? (
           <View style={styles.cardSubMetaRow}>
             <Text style={styles.cardSizeSummary} numberOfLines={1}>
-              Size {uniqueSizes[0]}–{uniqueSizes[uniqueSizes.length - 1]}
+              {uniqueSizes.length ? 'Cỡ ' + uniqueSizes.join(', ') : 'Chưa có cỡ'}
             </Text>
             <Text style={styles.cardStockMini}>
-              {totalStock > 0 ? `Còn ${totalStock}` : 'Hết'}
+              {totalStock > 0 ? `Còn ${totalStock}` : 'Hết hàng'}
             </Text>
           </View>
         ) : null}
 
         <View style={styles.swatchCircleRow}>
-          {uniqueColors.slice(0, compactCard ? 3 : 4).map((clr) => {
+          {uniqueColors.map((clr) => {
             const active = selectedColor === clr;
             return (
               <Pressable
                 key={clr}
                 onPress={() => setSelectedColor(clr)}
-                onHoverIn={() => setSelectedColor(clr)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                hitSlop={4}
                 style={[
                   styles.swatchCircleOuter,
                   compactCard && styles.swatchCircleOuterCompact,
@@ -1359,10 +1392,7 @@ function ProductPortraitCard({
               </Pressable>
             );
           })}
-          {uniqueColors.length > (compactCard ? 3 : 4) ? (
-            <Text style={styles.moreColorText}>+{uniqueColors.length - (compactCard ? 3 : 4)}</Text>
-          ) : null}
-          {!compactCard && selectedColor ? (
+          {selectedColor ? (
             <Text style={styles.selectedColorName}>{selectedColor}</Text>
           ) : null}
         </View>
@@ -2297,8 +2327,8 @@ const styles = StyleSheet.create({
     marginVertical: 2,
   },
   swatchCircleOuter: {
-    width: 22,
-    height: 22,
+    width: 30,
+    height: 30,
     borderRadius: 99,
     borderWidth: 1.5,
     borderColor: colors.borderStrong,
@@ -2307,9 +2337,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   swatchCircleOuterCompact: {
-    width: 15,
-    height: 15,
-    padding: 1.5,
+    width: 26,
+    height: 26,
+    padding: 2,
   },
   swatchCircleOuterActive: {
     borderColor: colors.accent,
@@ -2319,12 +2349,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     borderRadius: 99,
-  },
-  moreColorText: {
-    fontFamily: typography.sans,
-    fontSize: 11,
-    fontWeight: '700',
-    color: colors.muted,
   },
   selectedColorName: {
     fontFamily: typography.sans,
