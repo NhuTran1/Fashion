@@ -129,6 +129,7 @@
 - [ ] **C3.1-FIX** — Cuộn vùng xem lại và tải JPEG gốc. **Trạng thái** REVIEW trên `feature/AI`. Ba viewport Chrome mô phỏng đạt, SHA-256 tải xuống trùng multipart mock. Chờ nghiệm thu webcam và Chrome Android thật.
 - [ ] **C3.2-Q** — Ảnh người từ thiết bị và webcam HD. **Trạng thái** REVIEW trên `feature/AI`. Ảnh dọc/EXIF, upload sau consent và HD/fallback đạt MOCK_PASS. Chờ đánh giá ảnh toàn thân từ điện thoại và hiệu năng camera trên thiết bị thật.
 - [ ] **C3.3** — Web Try-On tự nhận ảnh FASHN từ Colab T4 qua gateway dev. **Trạng thái** REVIEW trên `feature/AI`. API/gateway và Web mock đạt. Chờ thiết lập ngrok, Secrets, ảnh flat-lay và xác minh hai job Web thật dùng cùng pipeline.
+- [ ] **MOBILE-TRYON-01** — Hẹn giờ camera 0/5/10/30 giây trên Web và Android, Studio Android dùng API Try-On hiện tại và bộ xem ảnh gốc/AI. **Trạng thái** REVIEW trên `feature/AI`. **Phụ thuộc** API/phiên Customer, biến thể có flat-lay, thiết bị Android và Leffa worker. **Done khi** đạt kiểm thử trên thiết bị, có job Leffa thật trên Web và Android với cùng đầu vào, ghi số liệu thời gian và được chủ dự án nghiệm thu.
 
 - [ ] **AI-01** — Research pretrained VTON licenses and VRAM. **Done khi:** Document code/weights license.
 - [ ] **AI-02** — Consent-safe demo garment/person dataset. **Done khi:** Rights/source documented.

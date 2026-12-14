@@ -13,6 +13,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
+import { SafeAreaView as InsetSafeAreaView } from 'react-native-safe-area-context';
 import { fashionApi } from '../api/client';
 import { AdminWorkspaceScreen } from '../screens/admin/AdminWorkspaceScreen';
 import { AuthScreen } from '../screens/customer/AuthScreen';
@@ -132,12 +133,15 @@ export function AppShell(): React.ReactElement {
         : route.name === 'catalog'
           ? `catalog-${route.view ?? 'home'}`
           : route.name;
+  const androidTryOn = Platform.OS === 'android' && route.name === 'tryon';
+  const RootView = Platform.OS === 'android' ? InsetSafeAreaView : SafeAreaView;
 
   return (
-    <SafeAreaView
+    <RootView
+      {...(Platform.OS === 'android' && !androidTryOn ? { edges: [] } : {})}
       style={[
         styles.root,
-        Platform.OS === 'android' ? { paddingTop: StatusBar.currentHeight ?? 0 } : null,
+        Platform.OS === 'android' && !androidTryOn ? { paddingTop: StatusBar.currentHeight ?? 0 } : null,
       ]}
     >
       {/* Responsive Header: Compact on mobile (<768px) + Two-tier balanced header on tablet/desktop */}
@@ -631,7 +635,7 @@ export function AppShell(): React.ReactElement {
           />
         </View>
       ) : null}
-    </SafeAreaView>
+    </RootView>
   );
 }
 

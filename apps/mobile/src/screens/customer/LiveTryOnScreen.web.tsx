@@ -13,6 +13,9 @@ import {
   openCamera,
 } from './liveTryOnCamera.web';
 import { type Calibration, defaultCalibration } from './liveTryOnOverlay.web';
+import { isTryOnFrameReady } from './liveTryOnCaptureFrame.web';
+import { TryOnCameraControls, TryOnCountdownOverlay } from './TryOnCameraControls';
+import { useCaptureCountdown } from './useCaptureCountdown';
 
 const shirtModule = require('../../../assets/live-try-on-shirt.png');
 const statuses = {
@@ -237,6 +240,24 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
   const [videoSize, setVideoSize] = useState('');
   const [renderer, setRenderer] = useState<Renderer>('C2');
   const [forearmOcclusion, setForearmOcclusion] = useState(false);
+  const [frameReady, setFrameReady] = useState(false);
+
+  const capture = useLiveTryOnCapture({
+    videoRef,
+    mirror,
+    canCapture: frameReady,
+    signedIn: !!user,
+    onReturnToCamera: returnToCamera,
+  });
+  const canTakePhoto = frameReady && capture.phase === null && !capture.pending;
+  const countdown = useCaptureCountdown(canTakePhoto, capture.takePhoto, () => isTryOnFrameReady(videoRef.current));
+  const cancelCountdown = countdown.cancel;
+
+  /** Đặt lại trạng thái chụp khi luồng video mất khung hình. */
+  function pauseCapture() {
+    cancelCountdown();
+    setFrameReady(false);
+  }
 
   useEffect(() => {
     settings.current = { ...calibration, garment, skeleton, renderer, forearmOcclusion };
@@ -244,19 +265,26 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
 
   useEffect(() => {
     const onPageHide = () => {
+      cancelCountdown();
       stopRef.current?.();
       stopRef.current = null;
       setStatus('idle');
       setCanSwitch(false);
+      setFrameReady(false);
     };
+    const onVisibility = () => { if (document.hidden) cancelCountdown(); };
     window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibility);
       stopRef.current?.();
     };
-  }, []);
+  }, [cancelCountdown]);
 
+  /** Dừng phiên camera hiện tại và hủy lịch chụp đang chờ. */
   function stop() {
+    pauseCapture();
     stopRef.current?.();
     stopRef.current = null;
     setStatus('idle');
@@ -308,14 +336,6 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
     });
   }
 
-  const capture = useLiveTryOnCapture({
-    videoRef,
-    mirror,
-    canCapture: status === 'tracked',
-    signedIn: !!user,
-    onReturnToCamera: returnToCamera,
-  });
-
   const frameLayer: CSSProperties = {
     ...frameLayerBase,
     transform: mirror ? 'scaleX(-1)' : 'none',
@@ -337,6 +357,7 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
       {active ? (
         <button
           type="button"
+          aria-label="Tắt camera"
           style={{ ...btnBase, minHeight: isMobile ? 44 : 42, height: isMobile ? 44 : 42, borderColor: '#DC2626', color: '#DC2626' }}
           onClick={stop}
         >
@@ -346,6 +367,7 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
       ) : (
         <button
           type="button"
+          aria-label="Bật camera"
           style={{ ...btnPrimary, minHeight: isMobile ? 44 : 42, height: isMobile ? 44 : 42 }}
           onClick={() => start('user')}
         >
@@ -356,30 +378,15 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
 
       <button
         type="button"
-        style={{
-          ...btnPrimary,
-          minHeight: isMobile ? 44 : 42,
-          height: isMobile ? 44 : 42,
-          opacity: status !== 'tracked' || capture.phase !== null || capture.pending ? 0.45 : 1,
-          cursor: status !== 'tracked' || capture.phase !== null || capture.pending ? 'not-allowed' : 'pointer',
-        }}
-        disabled={status !== 'tracked' || capture.phase !== null || capture.pending}
-        onClick={() => void capture.takePhoto()}
-      >
-        <Feather name="camera" size={15} color="#FFFFFF" />
-        <span>Chụp ảnh</span>
-      </button>
-
-      <button
-        type="button"
+        aria-label="Tải ảnh từ thiết bị"
         style={{
           ...btnBase,
           minHeight: isMobile ? 44 : 42,
           height: isMobile ? 44 : 42,
-          gridColumn: canSwitch ? 'auto' : 'span 2',
+          gridColumn: isMobile || canSwitch ? 'span 2' : undefined,
         }}
         disabled={capture.phase !== null || capture.pending}
-        onClick={() => capture.pickerRef.current?.click()}
+        onClick={() => { cancelCountdown(); capture.pickerRef.current?.click(); }}
       >
         <Feather name="upload" size={15} color="#1E242B" />
         <span>Tải ảnh từ thiết bị</span>
@@ -388,12 +395,18 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
       {canSwitch ? (
         <button
           type="button"
+          aria-label={facing === 'user' ? 'Camera sau' : 'Camera trước'}
           style={{ ...btnBase, minHeight: isMobile ? 44 : 42, height: isMobile ? 44 : 42 }}
           onClick={() => start(facing === 'user' ? 'environment' : 'user', true)}
         >
           <Feather name="refresh-cw" size={15} color="#1E242B" />
           <span>Camera {facing === 'user' ? 'sau' : 'trước'}</span>
         </button>
+      ) : null}
+      {active ? (
+        <div style={{ gridColumn: 'span 2' }}>
+          <TryOnCameraControls countdown={countdown} ready={canTakePhoto} />
+        </div>
       ) : null}
     </div>
   );
@@ -410,7 +423,7 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
         {/* Header Workspace gọn */}
         <div style={headerRow}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" style={{ ...btnBase, minHeight: 38, height: 38 }} onClick={onBack}>
+            <button type="button" style={{ ...btnBase, minHeight: 38, height: 38 }} onClick={() => { stop(); onBack(); }}>
               <Feather name="chevron-left" size={16} color="#1E242B" />
               <span>Try-On Studio</span>
             </button>
@@ -483,12 +496,15 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
                 border: '1px solid #24332C',
               }}
             >
-              <video ref={videoRef} muted playsInline style={frameLayer} aria-label="Video camera" />
+              <video ref={videoRef} muted playsInline style={frameLayer} aria-label="Video camera"
+                onPlaying={() => setFrameReady(isTryOnFrameReady(videoRef.current))}
+                onWaiting={pauseCapture} onPause={pauseCapture} onEmptied={pauseCapture} />
               <canvas
                 ref={canvasRef}
                 style={{ ...frameLayer, pointerEvents: 'none' }}
                 aria-hidden="true"
               />
+              <TryOnCountdownOverlay remaining={countdown.remaining} />
 
               {/* Trạng thái camera / lỗi ngắn gọn trên góc khung hình */}
               <div
@@ -760,7 +776,7 @@ export function LiveTryOnScreen({ onBack }: { onBack: () => void }) {
         </div>
 
         {/* Review & Kết quả FASHN */}
-        <TryOnReviewSection state={capture} />
+                  <TryOnReviewSection state={capture} compact={!isDesktop} />
 
         {/* Số đo hiệu năng tracking */}
         {showMetrics ? <MetricsPanel metrics={metrics} /> : null}

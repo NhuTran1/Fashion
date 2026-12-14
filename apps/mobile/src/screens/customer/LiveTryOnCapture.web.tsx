@@ -1,10 +1,13 @@
 import { Feather } from '@expo/vector-icons';
 import React, { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react';
+import { useWindowDimensions } from 'react-native';
 import { fashionApi, resolveApiMediaUrl } from '../../api/client';
 import { TryOnProgress, useTryOnProgress } from '../../components/TryOnProgress';
-import type { Product, TryOnConfig, TryOnJob } from '../../types/api';
-import { captureTryOnFrame } from './liveTryOnCaptureFrame.web';
+import { ApiClientError, type Product, type TryOnConfig, type TryOnJob } from '../../types/api';
+import { captureTryOnFrame, isTryOnFrameReady } from './liveTryOnCaptureFrame.web';
 import { checkPersonFraming, preparePersonPhoto, type PersonPhoto } from './liveTryOnPersonPhoto.web';
+import { pollTryOnJob, tryOnRequest } from './tryOnJob';
+import { TryOnPhotoPager } from './TryOnPhotoPager';
 
 export type Capture = PersonPhoto & { source: 'camera' | 'device'; url: string };
 export type CapturePhase = 'capture' | 'prepare' | 'upload' | 'poll';
@@ -62,7 +65,7 @@ const downloadLink: CSSProperties = {
 
 const compareGrid: CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
   gap: 16,
   marginTop: 12,
 };
@@ -77,26 +80,6 @@ const photoContentStyle: CSSProperties = {
 };
 
 const photoFigure: CSSProperties = { margin: 0, maxWidth: '100%', minWidth: 0 };
-
-/** Theo dõi job hiện có trong giới hạn một lượt chờ, dừng khi người dùng rời màn hình. */
-async function pollCaptureJob(
-  initial: TryOnJob,
-  signal: AbortSignal,
-  onUpdate: (job: TryOnJob) => void,
-): Promise<TryOnJob | undefined> {
-  const deadline = performance.now() + 270_000;
-  let current = initial;
-  while (!signal.aborted) {
-    onUpdate(current);
-    if (current.status === 'failed' || current.status === 'completed') return current;
-    if (performance.now() >= deadline) {
-      throw new Error('Job vẫn đang xử lý. Bạn có thể kiểm tra lại mà không gửi thêm ảnh.');
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    if (!signal.aborted) current = await fashionApi.getTryOnJob(current.id);
-  }
-  return undefined;
-}
 
 export interface LiveTryOnCaptureState {
   progress: ReturnType<typeof useTryOnProgress>;
@@ -117,6 +100,7 @@ export interface LiveTryOnCaptureState {
   result: string;
   phase: CapturePhase | null;
   pending: boolean;
+  jobUnconfirmed: boolean;
   error: string;
   framing: { url: string; valid: boolean | null } | null;
   pickerRef: RefObject<HTMLInputElement | null>;
@@ -152,7 +136,8 @@ export function useLiveTryOnCapture({
   const [consent, setConsent] = useState(false);
   const [job, setJob] = useState<TryOnJob | null>(null);
   const [result, setResult] = useState('');
-  const progress = useTryOnProgress('web-capture', 137);
+  const progress = useTryOnProgress();
+  const [jobUnconfirmed, setJobUnconfirmed] = useState(false);
   const [phase, setPhase] = useState<CapturePhase | null>(null);
   const [error, setError] = useState('');
   const [framing, setFraming] = useState<{ url: string; valid: boolean | null } | null>(null);
@@ -338,12 +323,14 @@ export function useLiveTryOnCapture({
     setResult('');
   }
 
+  /** Chụp video nguồn và bỏ ảnh nếu camera đã đổi phiên trong lúc mã hóa JPEG. */
   async function takePhoto() {
     const video = videoRef.current;
-    if (!video || !canCapture) return;
+    if (!video || !canCapture || !isTryOnFrameReady(video)) return;
+    const stream = video.srcObject;
     await run('capture', async (signal) => {
       const input = await captureTryOnFrame(video, mirror);
-      if (!signal.aborted) review(input, 'camera');
+      if (!signal.aborted && video.srcObject === stream && isTryOnFrameReady(video)) review(input, 'camera');
     });
   }
 
@@ -377,9 +364,10 @@ export function useLiveTryOnCapture({
     onReturnToCamera();
   }
 
+  /** Tiếp tục job hiện có và tải ảnh kết quả qua phiên của người dùng. */
   async function followJob(initial: TryOnJob, signal: AbortSignal) {
     setPhase('poll');
-    const completed = await pollCaptureJob(initial, signal, setJob);
+    const completed = await pollTryOnJob(initial, signal, setJob);
     if (signal.aborted) return;
     if (completed?.status !== 'completed') {
       progress.finish('failed');
@@ -391,11 +379,13 @@ export function useLiveTryOnCapture({
     if (path !== basePath && path !== `${basePath}/0` && path !== `${basePath}/1`) {
       throw new Error('Job hoàn tất nhưng đường dẫn ảnh kết quả không hợp lệ.');
     }
-    const url = await fashionApi.loadAuthorizedImageUri(path);
+    const url = await tryOnRequest(signal, 60_000, 'Hết thời gian tải ảnh. Hãy thử tải lại ảnh của job.',
+      (requestSignal) => fashionApi.loadAuthorizedImageUri(path, requestSignal));
     if (signal.aborted) URL.revokeObjectURL(url);
     else setResult(url);
   }
 
+  /** Chỉ gửi ảnh đã duyệt và khóa gửi lại nếu chưa xác định được kết quả tạo job. */
   async function submitConfirmedPhoto() {
     if (
       !reviewPhoto ||
@@ -404,6 +394,7 @@ export function useLiveTryOnCapture({
       !config?.enabled ||
       !product ||
       pending ||
+      jobUnconfirmed ||
       offline ||
       (fashn && (!asset || !garmentImage))
     ) {
@@ -413,25 +404,35 @@ export function useLiveTryOnCapture({
       progress.start();
       setJob(null);
       setResult('');
-      const upload = await fashionApi.uploadTryOnPerson(
-        { blob: reviewPhoto.blob, fileName: reviewPhoto.fileName, mimeType: reviewPhoto.blob.type },
-        true,
-        reviewedHands.current?.blob === reviewPhoto.blob ? reviewedHands.current.hands : undefined,
-      );
+      const upload = await tryOnRequest(signal, 60_000, 'Hết thời gian tải ảnh lên. Hãy kiểm tra mạng và thử lại.',
+        (requestSignal) => fashionApi.uploadTryOnPerson(
+          { blob: reviewPhoto.blob, fileName: reviewPhoto.fileName, mimeType: reviewPhoto.blob.type },
+          true, reviewedHands.current?.blob === reviewPhoto.blob ? reviewedHands.current.hands : undefined, requestSignal,
+        ));
       if (signal.aborted) return;
-      const created = await fashionApi.createTryOnJob({
-        personImageKey: upload.key,
-        productId: product.id,
-        variantId: selectedVariantId,
-        garmentType: asset?.category === 'bottoms' ? 'lower_body' : 'upper_body',
-        aspectRatio: '3:4',
-      });
+      let created: TryOnJob;
+      try {
+        created = await tryOnRequest(signal, 20_000, 'Chưa nhận được mã job.',
+          (requestSignal) => fashionApi.createTryOnJob({
+            personImageKey: upload.key,
+            productId: product.id,
+            variantId: selectedVariantId,
+            garmentType: asset?.category === 'bottoms' ? 'lower_body' : 'upper_body',
+            aspectRatio: '3:4',
+          }, requestSignal));
+      } catch (failure) {
+        if (signal.aborted) return;
+        if (failure instanceof ApiClientError && (failure.status < 500 && failure.status !== 408
+          || failure.code === 'AI_WORKER_OFFLINE')) throw failure;
+        setJobUnconfirmed(true);
+        throw new Error('Mất kết nối khi gửi job. Chưa xác định được job đã được tạo hay chưa.', { cause: failure });
+      }
       if (!signal.aborted) await followJob(created, signal);
     });
   }
 
   function retryPoll() {
-    if (!job) return;
+    if (!job || result) return;
     void run('poll', (signal) => {
       progress.resume();
       return followJob(job, signal);
@@ -462,6 +463,7 @@ export function useLiveTryOnCapture({
     result,
     phase,
     pending,
+    jobUnconfirmed,
     error,
     framing,
     pickerRef,
@@ -500,6 +502,7 @@ export function TryOnAiSection({
     result,
     phase,
     pending,
+    jobUnconfirmed,
     error,
     submitConfirmedPhoto,
     retryPoll,
@@ -514,6 +517,7 @@ export function TryOnAiSection({
     Boolean(product) &&
     phase === null &&
     !pending &&
+    !jobUnconfirmed &&
     !offline &&
     (!fashn || Boolean(garmentImage));
 
@@ -677,9 +681,9 @@ export function TryOnAiSection({
         </div>
       ) : null}
 
-      {error || job?.errorMessage ? (
+      {error || job?.errorMessage || jobUnconfirmed ? (
         <p role="alert" style={{ fontSize: 12, color: '#DC2626', margin: 0 }}>
-          {error || job?.errorMessage}
+          {error || job?.errorMessage || 'Chưa xác định được job đã được tạo hay chưa.'}
         </p>
       ) : null}
 
@@ -693,8 +697,10 @@ export function TryOnAiSection({
 }
 
 /** Vùng Xem lại ảnh & So sánh kết quả FASHN phía dưới Camera Workspace. */
-export function TryOnReviewSection({ state }: { state: LiveTryOnCaptureState }): React.ReactElement | null {
+export function TryOnReviewSection({ state, compact }: { state: LiveTryOnCaptureState; compact: boolean }): React.ReactElement | null {
   const { progress } = state;
+  const { height } = useWindowDimensions();
+  const [originalFor, setOriginalFor] = useState('');
   const {
     reviewPhoto,
     devicePhoto,
@@ -772,6 +778,15 @@ export function TryOnReviewSection({ state }: { state: LiveTryOnCaptureState }):
         </div>
       </div>
 
+      {compact && result ? (
+        <div style={{ marginTop: 12 }}>
+          <TryOnPhotoPager before={reviewPhoto.url} after={result}
+            showOriginal={originalFor === result} setShowOriginal={(value) => setOriginalFor(value ? result : '')}
+            height={Math.min(380, Math.round(height * 0.42))}
+            onResultLoad={() => progress.finish('completed')} onResultError={() => progress.finish('failed')} />
+          <a href={result} download="tryon-result.png">Tải kết quả PNG</a>
+        </div>
+      ) : (
       <div style={compareGrid}>
         <figure style={photoFigure}>
           <div style={frameStyle}>
@@ -783,7 +798,7 @@ export function TryOnReviewSection({ state }: { state: LiveTryOnCaptureState }):
             Ảnh gốc · {reviewPhoto.width} × {reviewPhoto.height} px
           </figcaption>
         </figure>
-        {result || progress.run ? (
+        {!compact && (result || progress.run) ? (
           <figure style={photoFigure}>
             <div style={frameStyle}>
               <div style={{ ...photoStyle, aspectRatio }}>
@@ -802,6 +817,8 @@ export function TryOnReviewSection({ state }: { state: LiveTryOnCaptureState }):
           </figure>
         ) : null}
       </div>
+      )}
+      {compact && progress.run ? <TryOnProgress key={progress.run.started} run={progress.run} /> : null}
 
       {Math.min(reviewPhoto.width, reviewPhoto.height) < 720 ? (
         <p style={{ fontSize: 12, color: '#B4690E', margin: '8px 0 0' }}>

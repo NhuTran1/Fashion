@@ -124,7 +124,7 @@ function parseJsonSafe(text: string): { valid: boolean; value: unknown } {
   }
 }
 
-/** Execute an HTTP request against the real NestJS backend when USE_MOCK is false. */
+/** Gửi request JSON đến NestJS bằng phiên của nền tảng hiện tại. */
 async function httpRequest<T>(
   path: string,
   options: {
@@ -132,6 +132,7 @@ async function httpRequest<T>(
     body?: unknown;
     headers?: Record<string, string>;
     includeCsrf?: boolean;
+    signal?: AbortSignal;
   } = {},
 ): Promise<{ status: number; data: T }> {
   const method = options.method ?? 'GET';
@@ -158,6 +159,7 @@ async function httpRequest<T>(
     headers,
     credentials: Platform.OS === 'web' ? 'include' : 'omit',
     body: options.body ? JSON.stringify(options.body) : undefined,
+    signal: options.signal,
   });
 
   if (response.status === 204) {
@@ -187,11 +189,12 @@ async function httpRequest<T>(
   return { status: response.status, data: parsed as T };
 }
 
-/** Execute a multipart/form-data upload request (omits Content-Type so browser/RN attaches boundary). */
+/** Tải multipart lên và để trình duyệt hoặc React Native tự thêm boundary. */
 async function httpMultipartRequest<T>(
   path: string,
   formData: FormData,
   includeCsrf = true,
+  signal?: AbortSignal,
 ): Promise<{ status: number; data: T }> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -214,6 +217,7 @@ async function httpMultipartRequest<T>(
     headers,
     credentials: Platform.OS === 'web' ? 'include' : 'omit',
     body: formData,
+    signal,
   });
 
   const text = await response.text();
@@ -1045,9 +1049,10 @@ export const fashionApi = {
     return (await httpRequest<TryOnConfig>('/tryon/config')).data;
   },
 
-  /** Upload reference character photo with explicit consent (`POST /tryon/persons`). */
+  /** Tải ảnh người đã được đồng ý xử lý tạm thời lên NestJS. */
   async uploadTryOnPerson(
     file: UploadFileInput, consentAccepted: boolean, handLandmarks?: [number, number][][],
+    signal?: AbortSignal,
   ): Promise<TryOnTempUpload> {
     if (USE_MOCK) {
       throw new ApiClientError(503, {
@@ -1070,11 +1075,11 @@ export const fashionApi = {
         type: file.mimeType,
       } as unknown as Blob);
     }
-    return (await httpMultipartRequest<TryOnTempUpload>('/tryon/persons', formData, true)).data;
+    return (await httpMultipartRequest<TryOnTempUpload>('/tryon/persons', formData, true, signal)).data;
   },
 
-  /** Upload optional reference background photo (`POST /tryon/backgrounds`). */
-  async uploadTryOnBackground(file: UploadFileInput): Promise<TryOnTempUpload> {
+  /** Tải ảnh bối cảnh tùy chọn cho dịch vụ thử đồ hỗ trợ thay nền. */
+  async uploadTryOnBackground(file: UploadFileInput, signal?: AbortSignal): Promise<TryOnTempUpload> {
     if (USE_MOCK) {
       throw new ApiClientError(503, {
         code: 'TRYON_DISABLED',
@@ -1092,10 +1097,10 @@ export const fashionApi = {
         type: file.mimeType,
       } as unknown as Blob);
     }
-    return (await httpMultipartRequest<TryOnTempUpload>('/tryon/backgrounds', formData, true)).data;
+    return (await httpMultipartRequest<TryOnTempUpload>('/tryon/backgrounds', formData, true, signal)).data;
   },
 
-  /** Submit async Virtual Try-On job returning 2 studio-grade variants (`POST /tryon/jobs`). */
+  /** Tạo job Try-On qua NestJS và trả về mã theo dõi. */
   async createTryOnJob(input: {
     personImageKey: string;
     backgroundImageKey?: string;
@@ -1104,23 +1109,24 @@ export const fashionApi = {
     garmentType: TryOnGarmentType;
     aspectRatio: TryOnAspectRatio;
     prompt?: string;
-  }): Promise<TryOnJob> {
+  }, signal?: AbortSignal): Promise<TryOnJob> {
     return (
       await httpRequest<TryOnJob>('/tryon/jobs', {
         method: 'POST',
         body: input,
         includeCsrf: true,
+        signal,
       })
     ).data;
   },
 
-  /** Poll Virtual Try-On job progress (`GET /tryon/jobs/:jobId`). */
-  async getTryOnJob(jobId: string): Promise<TryOnJob> {
-    return (await httpRequest<TryOnJob>(`/tryon/jobs/${jobId}`)).data;
+  /** Đọc trạng thái hiện tại của job Try-On đã biết. */
+  async getTryOnJob(jobId: string, signal?: AbortSignal): Promise<TryOnJob> {
+    return (await httpRequest<TryOnJob>(`/tryon/jobs/${jobId}`, { signal })).data;
   },
 
-  /** Fetch authenticated owner-only Try-On PNG variant cleanly for Web/Native Image. */
-  async loadAuthorizedImageUri(relativeOrFullUrl: string): Promise<string> {
+  /** Tải ảnh kết quả bằng phiên chủ sở hữu và trả URI cho bộ xem ảnh. */
+  async loadAuthorizedImageUri(relativeOrFullUrl: string, signal?: AbortSignal): Promise<string> {
     const resolved = resolveApiMediaUrl(relativeOrFullUrl) ?? relativeOrFullUrl;
     if (USE_MOCK || resolved.startsWith('data:') || resolved.startsWith('blob:')) {
       return resolved;
@@ -1133,6 +1139,7 @@ export const fashionApi = {
     const resp = await fetch(resolved, {
       headers,
       credentials: Platform.OS === 'web' ? 'include' : 'omit',
+      signal,
     });
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}`);

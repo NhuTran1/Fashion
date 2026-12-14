@@ -14,9 +14,38 @@ from PIL import Image
 
 import namzio_leffa_worker as leffa
 import namzio_leffa_upstream_worker as upstream
+import namzio_leffa_face_worker as face_worker
 
 
 class LeffaWorkerTest(unittest.TestCase):
+    def test_v6_restores_only_face_and_can_return_the_exact_v5_png(self):
+        source = Image.new("RGB", (838, 472), (199, 134, 99))
+        generated = Image.new("RGB", source.size, (85, 110, 170))
+        labels = np.zeros((512, 384), dtype=np.uint8)
+        labels[162:190, 170:205] = 11
+        labels[190:200, 170:205] = 18  # Cổ áo tiếp giáp mặt.
+        labels[171:181, 119:144] = 14  # Bàn tay giơ ngang mặt.
+        original, png_v5 = io.BytesIO(), io.BytesIO()
+        source.save(original, format="PNG")
+        generated.save(png_v5, format="PNG")
+        person, baseline = original.getvalue(), png_v5.getvalue()
+
+        result, status = face_worker.restore_source_face(baseline, person, labels)
+        self.assertEqual(status, "applied")
+        with Image.open(io.BytesIO(result)) as restored:
+            self.assertEqual(restored.size, source.size)
+            self.assertEqual(restored.getpixel((410, 60)), source.getpixel((410, 60)))
+            for point in ((286, 61), (410, 95), (430, 300)):
+                self.assertEqual(restored.getpixel(point), generated.getpixel(point))
+            changed = np.any(np.asarray(restored) != np.asarray(generated), axis=2)
+            self.assertFalse(changed[:, :370].any())
+            self.assertFalse(changed[93:, :].any())
+
+        with patch.object(face_worker, "MAX_BYTES", 1):
+            self.assertEqual(face_worker.restore_source_face(baseline, person, labels), (baseline, "byte_limit"))
+        labels[:] = 0
+        self.assertEqual(face_worker.restore_source_face(baseline, person, labels), (baseline, "no_face"))
+
     def test_garment_composite_keeps_wrist_face_and_underarm_background(self):
         labels = np.zeros((512, 384), dtype=np.uint8)
         labels[100:140, 170:215] = 11

@@ -12,11 +12,11 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { fashionApi } from '../../api/client';
-import { TryOnProgress, useTryOnProgress } from '../../components/TryOnProgress';
 import { EditorialButton, GarmentArtwork, StatusBadge } from '../../components/UiPrimitives';
 import { useApp } from '../../state/AppContext';
 import { colors, radius, resolveColorSwatch, shadows, spacing, typography } from '../../theme/tokens';
 import {
+  ApiClientError,
   EntityId,
   Product,
   TryOnAspectRatio,
@@ -28,13 +28,16 @@ import {
 } from '../../types/api';
 import { catalogImageIndex, resolveCatalogVariant } from '../../utils/catalogSelection';
 import { formatVnd } from '../../utils/format';
+import { StudioCamera } from './StudioCamera';
+import { pollTryOnJob, tryOnJobLabels, tryOnRequest } from './tryOnJob';
+import { TryOnPhotoPager } from './TryOnPhotoPager';
 
 interface SelectedPhoto {
   previewUri: string;
   uploadFile: UploadFileInput;
 }
 
-/** Infer default VTON garment region from product name. */
+/** Suy ra vùng thử mặc định theo tên sản phẩm. */
 function inferGarmentType(name: string): TryOnGarmentType {
   const lower = name.toLowerCase();
   if (lower.includes('áo dài') || lower.includes('đầm') || lower.includes('nguyên bộ')) {
@@ -47,13 +50,7 @@ function inferGarmentType(name: string): TryOnGarmentType {
   return 'upper_body';
 }
 
-/**
- * Interactive 2-column Virtual Try-On Studio supporting:
- * - Light / Dark Studio Theme toggle
- * - 3 independent visual boxes: Reference Person (Camera/Drag&Drop), Optional Background, Shop Garment
- * - Aspect Ratio selector (3:4 e-commerce or 9:16 reels), custom styling Prompt, consent check
- * - Honest Colab GPU connection state + 2-variant Before/After result viewer & direct Add-to-Cart CTA
- */
+/** Mở Studio từ Catalog hoặc thanh điều hướng và quản lý ảnh, consent và job. */
 export function TryOnStudioScreen({
   initialProductId,
   initialVariantId,
@@ -64,11 +61,14 @@ export function TryOnStudioScreen({
   initialColor?: string;
 }): React.ReactElement {
   const { user, goBack, navigate, refreshCart, handleApiError, showToast } = useApp();
-  const { width } = useWindowDimensions();
-  const isWide = width >= 960;
+  const { width, height } = useWindowDimensions();
+  const android = Platform.OS === 'android';
+  const compact = width < 768 || android;
+  const previewHeight = Math.min(380, Math.round(height * 0.42));
+  const isWide = width >= 960 && !android;
 
-  const [darkMode, setDarkMode] = useState(false);
   const [config, setConfig] = useState<TryOnConfig | null>(null);
+  const [configReachable, setConfigReachable] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [selectedProductId, setSelectedProductId] = useState<EntityId | undefined>(
     initialProductId,
@@ -85,8 +85,10 @@ export function TryOnStudioScreen({
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const jobOperation = useRef<AbortController | null>(null);
+  const runTiming = useRef<{ started: number; uploadMs?: number; queueMs?: number; downloadMs?: number } | null>(null);
+  const [jobUnconfirmed, setJobUnconfirmed] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [addingCart, setAddingCart] = useState(false);
@@ -95,49 +97,41 @@ export function TryOnStudioScreen({
   const [activeVariantIdx, setActiveVariantIdx] = useState(0);
   const [compareMode, setCompareMode] = useState<'after' | 'before'>('after');
   const [errorText, setErrorText] = useState<string | null>(null);
-  const progress = useTryOnProgress(`studio-${config?.provider ?? 'default'}`, 70.5);
   const [sourceFrame, setSourceFrame] = useState<{ uri: string; ratio: number } | null>(null);
   const preserveSourceFrame = config?.provider === 'fashn-colab-dev';
   const sourceRatio = sourceFrame?.uri === personPhoto?.previewUri ? sourceFrame?.ratio : undefined;
   const resultRatio = (preserveSourceFrame && sourceRatio) || (aspectRatio === '9:16' ? 9 / 16 : 3 / 4);
 
-  const palette = darkMode
-    ? {
-        bg: '#111513',
-        surface: '#19201C',
-        surfaceSoft: '#222A25',
-        border: '#2E3A33',
-        ink: '#F2F5F3',
-        muted: '#A1B0A6',
-        accent: '#34C77B',
-        accentSoft: '#193526',
-      }
-    : {
-        bg: colors.canvas,
-        surface: colors.surface,
-        surfaceSoft: colors.surfaceSoft,
-        border: colors.border,
-        ink: colors.ink,
-        muted: colors.muted,
-        accent: colors.accent,
-        accentSoft: colors.accentSoft,
-      };
+  const palette = colors;
+  const aiReady = Boolean(configReachable && config?.enabled && (!preserveSourceFrame || config.workerReady));
+  const jobNeedsReview = !!job && (job.status === 'queued' || job.status === 'processing'
+    || (job.status === 'completed' && resultUris.length === 0));
+  const photoLocked = submitting || jobNeedsReview || jobUnconfirmed;
 
-  const stopWebCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    setCameraActive(false);
-  }, []);
-
-  useEffect(() => () => stopWebCamera(), [stopWebCamera]);
+  const closeCamera = useCallback(() => setCameraActive(false), []);
+  useEffect(() => () => jobOperation.current?.abort(), []);
 
   useEffect(() => {
-    void fashionApi
-      .getTryOnConfig()
-      .then((cfg) => setConfig(cfg))
-      .catch(() => setConfig(null));
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const next = await fashionApi.getTryOnConfig();
+        if (active) {
+          setConfig(next);
+          setConfigReachable(true);
+        }
+      } catch {
+        if (active) setConfigReachable(false);
+      } finally {
+        if (active) timer = setTimeout(() => void refresh(), 5000);
+      }
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, []);
+
+  useEffect(() => {
     void fashionApi
       .listProducts({ page: 1, pageSize: 50 })
       .then(async (res) => {
@@ -176,6 +170,16 @@ export function TryOnStudioScreen({
     return activeProduct.variants.find((v) => v.size === selectedSize && v.color === selectedColor);
   }, [activeProduct, selectedColor, selectedSize]);
 
+  const activeAsset = config?.flatLayVariants?.find((asset) => asset.variantId === activeVariant?.id);
+
+  /** Ưu tiên SKU có ảnh flat-lay khi người dùng đổi sản phẩm. */
+  function chooseProductVariant(product: Product) {
+    const ids = new Set(config?.flatLayVariants?.map((asset) => asset.variantId));
+    return product.variants.find((variant) => ids.has(variant.id) && variant.stockQuantity > 0)
+      ?? product.variants.find((variant) => ids.has(variant.id))
+      ?? product.variants.find((variant) => variant.stockQuantity > 0) ?? product.variants[0];
+  }
+
   const matchedGarmentImg = useMemo(() => {
     if (!activeProduct) return undefined;
     const asset = config?.flatLayVariants?.find((entry) => entry.productId === activeProduct.id
@@ -196,36 +200,65 @@ export function TryOnStudioScreen({
   const handleSelectProduct = (prod: Product) => {
     setSelectedProductId(prod.id);
     setGarmentType(inferGarmentType(prod.name));
-    const v = prod.variants.find((item) => item.stockQuantity > 0) ?? prod.variants[0];
+    const v = chooseProductVariant(prod);
     if (v) {
       setSelectedColor(v.color);
       setSelectedSize(v.size);
     }
   };
 
-  /** Load image file into state from Web File or Native picker asset. */
-  const applyWebFile = (file: File, target: 'person' | 'bg') => {
-    const previewUri = URL.createObjectURL(file);
-    const photo: SelectedPhoto = {
-      previewUri,
-      uploadFile: {
-        blob: file,
-        fileName: file.name || `${target}.jpg`,
-        mimeType: file.type || 'image/jpeg',
-      },
-    };
-    if (target === 'person') {
-      setPersonPhoto(photo);
-      stopWebCamera();
-    } else {
-      setBgPhoto(photo);
-    }
-    setErrorText(null);
-  };
+  useEffect(() => () => {
+    if (personPhoto?.previewUri.startsWith('blob:')) URL.revokeObjectURL(personPhoto.previewUri);
+  }, [personPhoto]);
+  useEffect(() => {
+    const uri = personPhoto?.previewUri;
+    if (!uri || !preserveSourceFrame || compact) return;
+    let active = true;
+    Image.getSize(uri, (imageWidth, imageHeight) => {
+      if (active && imageWidth > 0 && imageHeight > 0) setSourceFrame({ uri, ratio: imageWidth / imageHeight });
+    }, () => undefined);
+    return () => { active = false; };
+  }, [compact, personPhoto?.previewUri, preserveSourceFrame]);
+  useEffect(() => () => {
+    if (bgPhoto?.previewUri.startsWith('blob:')) URL.revokeObjectURL(bgPhoto.previewUri);
+  }, [bgPhoto]);
+  useEffect(() => () => {
+    for (const uri of resultUris) if (uri.startsWith('blob:')) URL.revokeObjectURL(uri);
+  }, [resultUris]);
 
+  /** Chuyển sang xem lại ảnh và đặt lại consent dành cho ảnh trước. */
+  function reviewPhoto(photo: SelectedPhoto) {
+    if (jobOperation.current) {
+      if (photo.previewUri.startsWith('blob:')) URL.revokeObjectURL(photo.previewUri);
+      return;
+    }
+    setPersonPhoto(photo);
+    closeCamera();
+    setConsentAccepted(false);
+    setJob(null);
+    setResultUris([]);
+    setCameraError(null);
+    setErrorText(null);
+  }
+
+  /** Dùng ảnh trình duyệt làm ảnh người hoặc bối cảnh. */
+  function applyWebFile(file: File, target: 'person' | 'bg') {
+    if (photoLocked) return;
+    const photo = {
+      previewUri: URL.createObjectURL(file),
+      uploadFile: { blob: file, fileName: file.name || `${target}.jpg`, mimeType: file.type || 'image/jpeg' },
+    };
+    if (target === 'person') reviewPhoto(photo);
+    else setBgPhoto(photo);
+    setErrorText(null);
+  }
+
+  /** Mở thư viện hoặc bộ chọn tệp và giữ tỷ lệ ảnh người trên Android. */
   const handlePickFile = async (target: 'person' | 'bg') => {
     setCameraError(null);
     setErrorText(null);
+    if (photoLocked) return;
+    closeCamera();
     if (Platform.OS === 'web' && typeof document !== 'undefined') {
       const input = document.createElement('input');
       input.type = 'file';
@@ -240,12 +273,20 @@ export function TryOnStudioScreen({
 
     const picked = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      allowsEditing: target !== 'person' || !preserveSourceFrame,
+      allowsEditing: target !== 'person' || (!android && !preserveSourceFrame),
       aspect: aspectRatio === '9:16' ? [9, 16] : [3, 4],
-      quality: 0.9,
-    });
-    if (!picked.canceled && picked.assets[0]) {
+      quality: 0.92,
+    }).catch(() => { setCameraError('Không thể mở thư viện ảnh.'); return null; });
+    if (picked && !picked.canceled && picked.assets[0]) {
       const a = picked.assets[0];
+      if (android && a.mimeType && !['image/jpeg', 'image/png', 'image/webp'].includes(a.mimeType)) {
+        setCameraError('Hãy chọn ảnh JPEG, PNG hoặc WebP.');
+        return;
+      }
+      if (android && a.fileSize && a.fileSize > 5 * 1024 * 1024) {
+        setCameraError('Ảnh vượt quá 5 MB. Hãy chọn ảnh nhỏ hơn.');
+        return;
+      }
       const photo: SelectedPhoto = {
         previewUri: a.uri,
         uploadFile: {
@@ -254,160 +295,156 @@ export function TryOnStudioScreen({
           mimeType: a.mimeType || 'image/jpeg',
         },
       };
-      if (target === 'person') setPersonPhoto(photo);
+      if (target === 'person') reviewPhoto(photo);
       else setBgPhoto(photo);
     }
   };
 
+  /** Mở preview nhúng trên Web/Android và giữ camera hệ thống ở nền tảng còn lại. */
   const handleOpenCamera = async () => {
     setCameraError(null);
     setErrorText(null);
-    if (Platform.OS === 'web') {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Trình duyệt chưa hỗ trợ Camera API. Bạn có thể kéo thả hoặc chọn ảnh.');
+    if (photoLocked) return;
+    if (Platform.OS === 'web' || android) {
+      setCameraActive((active) => !active);
+      return;
+    }
+    try {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        setCameraError('Vui lòng cấp quyền camera để chụp ảnh thử đồ.');
         return;
       }
-      try {
-        stopWebCamera();
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 768 }, height: { ideal: 1024 } },
-          audio: false,
-        });
-        streamRef.current = stream;
-        setCameraActive(true);
-        requestAnimationFrame(() => {
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            void videoRef.current.play();
-          }
-        });
-      } catch {
-        setCameraError('Không mở được webcam (chưa cấp quyền). Vui lòng kéo thả hoặc chọn ảnh.');
-      }
-      return;
-    }
-
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      setCameraError('Vui lòng cấp quyền Camera để chụp ảnh thử đồ.');
-      return;
-    }
-    const picked = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      allowsEditing: !preserveSourceFrame,
-      aspect: aspectRatio === '9:16' ? [9, 16] : [3, 4],
-      quality: 0.9,
-    });
-    if (!picked.canceled && picked.assets[0]) {
-      const a = picked.assets[0];
-      setPersonPhoto({
-        previewUri: a.uri,
-        uploadFile: {
-          uri: a.uri,
-          fileName: a.fileName || `camera-${Date.now()}.jpg`,
-          mimeType: a.mimeType || 'image/jpeg',
-        },
+      const picked = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'], allowsEditing: !preserveSourceFrame,
+        aspect: aspectRatio === '9:16' ? [9, 16] : [3, 4], quality: 0.9,
       });
+      if (picked.canceled) return;
+      const asset = picked.assets[0];
+      reviewPhoto({ previewUri: asset.uri, uploadFile: {
+        uri: asset.uri, fileName: asset.fileName || `camera-${Date.now()}.jpg`, mimeType: asset.mimeType || 'image/jpeg',
+      } });
+    } catch {
+      setCameraError('Không thể mở camera. Hãy thử lại hoặc chọn ảnh.');
     }
   };
 
-  const handleSnapWebCamera = async () => {
-    const v = videoRef.current;
-    if (!v || !v.videoWidth || !v.videoHeight) return;
-    const canvas = document.createElement('canvas');
-    canvas.width = v.videoWidth;
-    canvas.height = v.videoHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((out) => resolve(out), 'image/jpeg', 0.92),
-    );
-    if (!blob) return;
-    setPersonPhoto({
-      previewUri: canvas.toDataURL('image/jpeg', 0.92),
-      uploadFile: { blob, fileName: `camera-${Date.now()}.jpg`, mimeType: 'image/jpeg' },
+  /** Tải ảnh một lần và tiếp tục job hiện tại khi kết nối bị gián đoạn. */
+  async function followJob(initial: TryOnJob, signal: AbortSignal) {
+    const current = await pollTryOnJob(initial, signal, (next) => {
+      setJob(next);
+      const timing = runTiming.current;
+      if (next.status === 'processing' && timing && timing.queueMs === undefined) {
+        const queueMs = Date.parse(next.updatedAt) - Date.parse(next.createdAt);
+        if (Number.isFinite(queueMs) && queueMs >= 0) timing.queueMs = queueMs;
+      }
     });
-    stopWebCamera();
-  };
-
-  const handleGenerate = async () => {
-    setErrorText(null);
-    if (fashionApi.isMockMode()) {
-      setErrorText(
-        'Đang ở Mock UI Mode (chưa nối Backend & Colab GPU). Vui lòng bật Live API + COLAB_VTON_URL để sinh ảnh AI thật.',
-      );
+    if (!current || signal.aborted) return;
+    if (current.status === 'failed') {
+      setErrorText(current.errorMessage || 'Không thể hoàn tất thử đồ AI lúc này.');
       return;
     }
+    if (!current.resultUrls?.length) throw new Error('Job đã hoàn thành nhưng chưa có ảnh kết quả.');
+    const downloadStarted = performance.now();
+    const loaded: string[] = [];
+    try {
+      await tryOnRequest(signal, 60_000, 'Hết thời gian tải ảnh. Hãy thử tải lại ảnh của job.', async (requestSignal) => {
+        // Giữ các biến thể ảnh khi dịch vụ AI trả nhiều kết quả.
+        for (const path of current.resultUrls ?? []) {
+          loaded.push(await fashionApi.loadAuthorizedImageUri(path, requestSignal));
+        }
+      });
+      if (signal.aborted) return;
+      if (runTiming.current) runTiming.current.downloadMs = performance.now() - downloadStarted;
+      setResultUris(loaded);
+      setActiveVariantIdx(0);
+      setCompareMode('after');
+      if (!isWide) requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+      showToast('success', 'Ảnh thử đồ AI đã sẵn sàng.');
+    } finally {
+      if (signal.aborted || loaded.length !== current.resultUrls.length) {
+        for (const uri of loaded) if (uri.startsWith('blob:')) URL.revokeObjectURL(uri);
+      }
+    }
+  }
+
+  /** Ghi thời gian thực tế sau khi ảnh AI đầu tiên được hiển thị. */
+  function recordResultDisplay() {
+    const timing = runTiming.current;
+    if (!timing || !job || compareMode !== 'after') return;
+    runTiming.current = null;
+    if (__DEV__) {
+      console.info('Try-On timing', { jobId: job.id, ...timing, totalMs: performance.now() - timing.started });
+    }
+  }
+
+  /** Khóa request đồng bộ trong lúc tải ảnh lên hoặc đợi job. */
+  async function runJob(action: (signal: AbortSignal) => Promise<void>) {
+    if (jobOperation.current) return;
+    const controller = new AbortController();
+    jobOperation.current = controller;
+    setSubmitting(true);
+    setErrorText(null);
+    try {
+      await action(controller.signal);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setErrorText(error instanceof ApiClientError
+          ? handleApiError(error, 'Không thể kết nối dịch vụ thử đồ.')
+          : error instanceof Error ? error.message : 'Không thể kết nối dịch vụ thử đồ.');
+      }
+    } finally {
+      jobOperation.current = null;
+      if (!controller.signal.aborted) setSubmitting(false);
+    }
+  }
+
+  /** Tải ảnh sau consent và tạo một job mỗi lần người dùng gửi. */
+  const handleGenerate = async () => {
+    if (jobOperation.current || jobNeedsReview || jobUnconfirmed) return;
     if (!user) {
-      showToast('info', 'Vui lòng đăng nhập tài khoản để dùng Phòng Thử Đồ AI.');
+      showToast('info', 'Vui lòng đăng nhập tài khoản để thử đồ AI.');
       navigate({ name: 'auth', mode: 'login' });
       return;
     }
-    if (!personPhoto) {
-      setErrorText('Vui lòng tải lên hoặc chụp ảnh nhân vật mẫu ở Ô 1 trước.');
-      return;
-    }
-    if (!activeProduct || !activeVariant) {
-      setErrorText('Chưa chọn trang phục hợp lệ từ cửa hàng.');
-      return;
-    }
-    if (!consentAccepted) {
-      setErrorText('Cần đánh dấu đồng ý xử lý ảnh tạm thời trước khi gửi.');
-      return;
-    }
+    if (!aiReady || !personPhoto || !activeProduct || !activeVariant || !consentAccepted
+      || (preserveSourceFrame && !activeAsset)) return;
 
-    setSubmitting(true);
-    progress.start();
-    setJob(null);
-    setResultUris([]);
-    try {
-      const personUp = await fashionApi.uploadTryOnPerson(personPhoto.uploadFile, true);
-      const bgUp = bgPhoto
-        ? await fashionApi.uploadTryOnBackground(bgPhoto.uploadFile)
+    closeCamera();
+    await runJob(async (signal) => {
+      const timing: NonNullable<typeof runTiming.current> = { started: performance.now() };
+      runTiming.current = timing;
+      setJob(null);
+      setResultUris([]);
+      const personUp = await tryOnRequest(signal, 60_000, 'Hết thời gian tải ảnh lên. Hãy kiểm tra mạng và thử lại.',
+        (requestSignal) => fashionApi.uploadTryOnPerson(personPhoto.uploadFile, true, undefined, requestSignal));
+      const bgUp = bgPhoto && !preserveSourceFrame
+        ? await tryOnRequest(signal, 60_000, 'Hết thời gian tải ảnh bối cảnh.',
+          (requestSignal) => fashionApi.uploadTryOnBackground(bgPhoto.uploadFile, requestSignal))
         : undefined;
+      timing.uploadMs = performance.now() - timing.started;
 
-      let current = await fashionApi.createTryOnJob({
-        personImageKey: personUp.key,
-        backgroundImageKey: bgUp?.key,
-        productId: activeProduct.id,
-        variantId: activeVariant.id,
-        garmentType,
-        aspectRatio,
-        prompt: prompt.trim() || undefined,
-      });
-      setJob(current);
-
-      for (
-        let i = 0;
-        i < 240 && (current.status === 'queued' || current.status === 'processing');
-        i += 1
-      ) {
-        await new Promise((r) => setTimeout(r, 1000));
-        current = await fashionApi.getTryOnJob(current.id);
-        setJob(current);
+      let created: TryOnJob;
+      try {
+        created = await tryOnRequest(signal, 20_000, 'Chưa nhận được mã job.',
+          (requestSignal) => fashionApi.createTryOnJob({
+            personImageKey: personUp.key,
+            backgroundImageKey: bgUp?.key,
+            productId: activeProduct.id,
+            variantId: activeVariant.id,
+            garmentType: activeAsset ? (activeAsset.category === 'bottoms' ? 'lower_body' : 'upper_body') : garmentType,
+            aspectRatio,
+            prompt: preserveSourceFrame ? undefined : prompt.trim() || undefined,
+          }, requestSignal));
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof ApiClientError && (error.status < 500 && error.status !== 408
+          || error.code === 'AI_WORKER_OFFLINE')) throw error;
+        setJobUnconfirmed(true);
+        throw new Error('Mất kết nối khi gửi job. Chưa xác định được job đã được tạo hay chưa. Hãy kiểm tra với người vận hành trước khi gửi lại.', { cause: error });
       }
-
-      if (current.status === 'completed' && current.resultUrls?.length) {
-        const loaded = await Promise.all(
-          current.resultUrls.map((url) => fashionApi.loadAuthorizedImageUri(url)),
-        );
-        setResultUris(loaded);
-        setActiveVariantIdx(0);
-        setCompareMode('after');
-        showToast('success', `AI Studio đã tạo ${loaded.length} ảnh thử đồ sắc nét.`);
-      } else {
-        progress.finish('failed');
-        setErrorText(
-          current.errorMessage || 'Không thể hoàn tất thử đồ AI lúc này.',
-        );
-      }
-    } catch (err) {
-      progress.finish('failed');
-      setErrorText(handleApiError(err, 'Không thể kết nối dịch vụ AI Studio.'));
-    } finally {
-      setSubmitting(false);
-    }
+      if (!signal.aborted) await followJob(created, signal);
+    });
   };
 
   const handleDownloadActive = () => {
@@ -461,14 +498,8 @@ export function TryOnStudioScreen({
         }
       : {};
 
-  const statusBadgeLabel = fashionApi.isMockMode()
-    ? 'Mock UI (Chưa nối GPU)'
-    : config?.provider === 'colab-gpu'
-      ? 'Colab T4 GPU Live'
-      : config?.enabled
-        ? 'FastAPI Gateway'
-        : 'TRYON_ENABLED=false';
-
+  const setShowOriginal = useCallback((original: boolean) => setCompareMode(original ? 'before' : 'after'), []);
+  const resultError = () => showToast('error', 'Không hiển thị được ảnh kết quả.');
   const colorList = useMemo(
     () =>
       activeProduct
@@ -486,10 +517,10 @@ export function TryOnStudioScreen({
 
   return (
     <ScrollView
-      style={[styles.container, { backgroundColor: palette.bg }]}
-      contentContainerStyle={styles.content}
+      ref={scrollRef}
+      style={[styles.container, { backgroundColor: palette.canvas }]}
+      contentContainerStyle={[styles.content, compact && styles.compactContent]}
     >
-      {/* Top Studio Bar with Light/Dark Toggle */}
       <View
         style={[
           styles.studioHeader,
@@ -497,14 +528,11 @@ export function TryOnStudioScreen({
           { backgroundColor: palette.surface, borderColor: palette.border },
         ]}
       >
-        <View style={styles.headerLeft}>
+        <View style={[styles.headerLeft, compact && styles.compactHeader]}>
           <EditorialButton label="‹ Quay lại" variant="secondary" compact onPress={goBack} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.pageTitle, { color: palette.ink }]}>
-              Phòng Thử Đồ AI — SỞI Studio
-            </Text>
-            <Text style={[styles.pageSub, { color: palette.muted }]}>
-              Thay trang phục trực tiếp từ sản phẩm shop (giữ nguyên khuôn mặt, dáng & da)
+              Thử đồ AI
             </Text>
           </View>
         </View>
@@ -517,21 +545,8 @@ export function TryOnStudioScreen({
               onPress={() => navigate({ name: 'live-tryon' })}
             />
           ) : null}
-          <StatusBadge
-            label={statusBadgeLabel}
-            tone={config?.provider === 'colab-gpu' ? 'success' : 'warning'}
-          />
-          <Pressable
-            onPress={() => setDarkMode((d) => !d)}
-            style={[
-              styles.themeToggle,
-              { backgroundColor: palette.surfaceSoft, borderColor: palette.border },
-            ]}
-          >
-            <Text style={[styles.themeToggleText, { color: palette.ink }]}>
-              {darkMode ? '☀ Chế độ Sáng' : '☾ Chế độ Tối'}
-            </Text>
-          </Pressable>
+          <StatusBadge label={aiReady ? 'AI sẵn sàng' : preserveSourceFrame ? 'Worker Offline' : 'AI Offline'}
+            tone={aiReady ? 'success' : 'warning'} />
         </View>
       </View>
 
@@ -542,137 +557,126 @@ export function TryOnStudioScreen({
           style={[
             styles.colPanel,
             isWide && styles.colHalf,
+            compact && styles.compactPanel,
             shadows.card,
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
         >
-          <Text style={[styles.sectionTitle, { color: palette.ink }]}>
-            Thay Trang Phục Trực Tiếp
-          </Text>
 
           {/* 3 Independent Visual Cards Grid */}
-          <View style={styles.threeCardsRow}>
+          <View style={[styles.threeCardsRow, compact && styles.compactCards]}>
             {/* Box 1: Person Reference */}
             <View
               {...(dropzoneWebProps('person') as object)}
               style={[
                 styles.uploadCard,
+                compact && styles.compactUploadCard,
                 { backgroundColor: palette.surfaceSoft, borderColor: palette.border },
               ]}
             >
-              <Text style={[styles.cardBadge, { color: palette.accent }]}>Ô 1 · Nhân vật mẫu *</Text>
-              <View style={[styles.previewBox, { borderColor: palette.border },
-                preserveSourceFrame && sourceRatio ? { height: undefined, aspectRatio: sourceRatio } : null]}>
-                {cameraActive && Platform.OS === 'web' ? (
-                  <View style={styles.camWrap}>
-                    {React.createElement('video', {
-                      ref: videoRef,
-                      autoPlay: true,
-                      playsInline: true,
-                      muted: true,
-                      style: {
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                        transform: 'scaleX(-1)',
-                      },
-                    })}
-                    <Pressable onPress={() => void handleSnapWebCamera()} style={styles.shutterBtn}>
-                      <View style={styles.shutterInner} />
-                    </Pressable>
-                  </View>
-                ) : personPhoto ? (
-                  <Image
-                    source={{ uri: personPhoto.previewUri }}
-                    style={styles.fullImg}
-                    resizeMode="contain"
-                    onLoad={({ nativeEvent: { source } }) => {
-                      if (source.width > 0 && source.height > 0) {
-                        setSourceFrame({ uri: personPhoto.previewUri, ratio: source.width / source.height });
-                      }
-                    }}
-                  />
-                ) : (
-                  <Text style={[styles.dropHint, { color: palette.muted }]}>
-                    Kéo thả ảnh hoặc bật Camera
-                  </Text>
-                )}
-              </View>
+              <Text style={[styles.cardBadge, { color: palette.accent }]}>
+                {personPhoto && !cameraActive ? 'Xem lại ảnh' : 'Ảnh của bạn'}
+              </Text>
+              {cameraActive ? (
+                <StudioCamera height={previewHeight} onPhoto={reviewPhoto} onClose={closeCamera} onError={setCameraError} />
+              ) : (
+                <View style={[styles.previewBox, { borderColor: palette.border },
+                  compact ? { height: personPhoto ? previewHeight : 104 }
+                    : preserveSourceFrame && sourceRatio ? { height: undefined, aspectRatio: sourceRatio } : null]}>
+                  {personPhoto ? (
+                    <Image
+                      source={{ uri: personPhoto.previewUri }}
+                      accessibilityLabel="Ảnh của bạn"
+                      style={styles.fullImg}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <Text style={[styles.dropHint, { color: palette.muted }]}>
+                      {android ? 'Chụp ảnh hoặc chọn ảnh từ thư viện' : 'Kéo thả ảnh hoặc bật camera'}
+                    </Text>
+                  )}
+                </View>
+              )}
+              {cameraError ? <Text accessibilityRole="alert" style={styles.errText}>{cameraError}</Text> : null}
               <View style={styles.cardActions}>
                 <EditorialButton
-                  label={cameraActive ? 'Đang mở Cam' : '📷 Camera'}
-                  compact
+                  label={cameraActive ? 'Tắt camera' : personPhoto ? 'Chụp lại' : 'Mở camera'}
+                  variant={cameraActive ? 'secondary' : 'primary'}
                   onPress={() => void handleOpenCamera()}
-                  style={{ flex: 1 }}
+                  disabled={photoLocked}
+                  style={{ flex: 1, minHeight: 44 }}
                 />
                 <EditorialButton
-                  label="Chọn ảnh"
+                  label="Chọn thư viện"
                   variant="secondary"
-                  compact
+                  disabled={photoLocked}
                   onPress={() => void handlePickFile('person')}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minHeight: 44 }}
                 />
               </View>
             </View>
 
-            {/* Box 2: Optional Background */}
-            <View
-              {...(dropzoneWebProps('bg') as object)}
-              style={[
-                styles.uploadCard,
-                { backgroundColor: palette.surfaceSoft, borderColor: palette.border },
-              ]}
-            >
-              <Text style={[styles.cardBadge, { color: palette.ink }]}>Ô 2 · Bối cảnh (Tùy chọn)</Text>
-              <View style={[styles.previewBox, { borderColor: palette.border }]}>
-                {bgPhoto ? (
-                  <Image
-                    source={{ uri: bgPhoto.previewUri }}
-                    style={styles.fullImg}
-                    resizeMode="contain"
-                  />
-                ) : (
-                  <Text style={[styles.dropHint, { color: palette.muted }]}>
-                    Kéo thả nền studio / phòng / gương (hoặc giữ nguyên nền gốc)
-                  </Text>
-                )}
-              </View>
-              <View style={styles.cardActions}>
-                <EditorialButton
-                  label="Chọn bối cảnh"
-                  variant="secondary"
-                  compact
-                  onPress={() => void handlePickFile('bg')}
-                  style={{ flex: 1 }}
-                />
-                {bgPhoto ? (
+            {!preserveSourceFrame ? (
+              <View
+                {...(dropzoneWebProps('bg') as object)}
+                style={[
+                  styles.uploadCard,
+                  compact && styles.compactUploadCard,
+                  { backgroundColor: palette.surfaceSoft, borderColor: palette.border },
+                ]}
+              >
+                <Text style={[styles.cardBadge, { color: palette.ink }]}>Ô 2 · Bối cảnh (Tùy chọn)</Text>
+                <View style={[styles.previewBox, { borderColor: palette.border }]}>
+                  {bgPhoto ? (
+                    <Image
+                      source={{ uri: bgPhoto.previewUri }}
+                      style={styles.fullImg}
+                      resizeMode="contain"
+                    />
+                  ) : (
+                    <Text style={[styles.dropHint, { color: palette.muted }]}>
+                      Kéo thả nền studio / phòng / gương (hoặc giữ nguyên nền gốc)
+                    </Text>
+                  )}
+                </View>
+                <View style={styles.cardActions}>
                   <EditorialButton
-                    label="Xóa"
-                    variant="ghost"
+                    label="Chọn bối cảnh"
+                    variant="secondary"
                     compact
-                    onPress={() => setBgPhoto(null)}
+                    onPress={() => void handlePickFile('bg')}
+                    style={{ flex: 1 }}
                   />
+                  {bgPhoto ? (
+                    <EditorialButton
+                      label="Xóa"
+                      variant="ghost"
+                      compact
+                      onPress={() => setBgPhoto(null)}
+                    />
                 ) : null}
               </View>
             </View>
 
+            ) : null}
             {/* Box 3: Shop Garment */}
             <View
               style={[
                 styles.uploadCard,
+                compact && styles.compactUploadCard,
                 { backgroundColor: palette.surfaceSoft, borderColor: palette.border },
               ]}
             >
               <Text style={[styles.cardBadge, { color: palette.accent }]}>
                 Ô 3 · Trang phục Shop
               </Text>
-              <View style={[styles.previewBox, { borderColor: palette.border }]}>
+              <View style={[styles.previewBox, { borderColor: palette.border }, compact && styles.compactGarment]}>
                 {activeProduct ? (
                   <GarmentArtwork
                     uri={matchedGarmentImg?.url}
                     fit="contain"
                     altText={activeProduct.name}
-                    height={176}
+                    height={compact ? 100 : 176}
                     overrideToneHex={
                       selectedColor ? resolveColorSwatch(selectedColor) : undefined
                     }
@@ -686,8 +690,6 @@ export function TryOnStudioScreen({
               </Text>
             </View>
           </View>
-
-          {cameraError ? <Text style={styles.errText}>{cameraError}</Text> : null}
 
           {/* Quick Shop Garment Switcher + Color + Garment Region */}
           <Text style={[styles.fieldLabel, { color: palette.ink }]}>Đổi nhanh đồ của Shop:</Text>
@@ -722,11 +724,11 @@ export function TryOnStudioScreen({
             </View>
           </ScrollView>
 
-          <View style={styles.metaSplitRow}>
+          <View style={[styles.metaSplitRow, compact && styles.compactOptions]}>
             <View style={{ flex: 1, gap: 6 }}>
-              <Text style={[styles.fieldLabel, { color: palette.ink }]}>Vùng thử & Màu</Text>
+              <Text style={[styles.fieldLabel, { color: palette.ink }]}>{preserveSourceFrame ? 'Màu' : 'Vùng thử & Màu'}</Text>
               <View style={styles.chipRow}>
-                {(
+                {!preserveSourceFrame && (
                   [
                     { key: 'upper_body', label: 'Áo' },
                     { key: 'lower_body', label: 'Quần/Váy' },
@@ -774,53 +776,70 @@ export function TryOnStudioScreen({
                 })}
               </View>
             </View>
-
-            <View style={{ gap: 6 }}>
-              <Text style={[styles.fieldLabel, { color: palette.ink }]}>Tỷ lệ ảnh</Text>
-              <View style={styles.chipRow}>
-                {(['3:4', '9:16'] as const).map((ratio) => {
-                  const active = aspectRatio === ratio;
-                  return (
-                    <Pressable
-                      key={ratio}
-                      onPress={() => setAspectRatio(ratio)}
-                      style={[
-                        styles.pillChip,
-                        {
-                          borderColor: active ? palette.accent : palette.border,
-                          backgroundColor: active ? palette.accentSoft : palette.surface,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.pillText, { color: active ? palette.accent : palette.ink }]}>
-                        {ratio}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
           </View>
 
-          <Text style={[styles.fieldLabel, { color: palette.ink }]}>
-            Prompt bổ sung (ánh sáng, tư thế, phụ kiện...)
-          </Text>
-          <TextInput
-            value={prompt}
-            onChangeText={setPrompt}
-            placeholder="Ví dụ: Ánh sáng studio trong trẻo, cầm túi xách nhẹ, giữ đúng chất liệu lụa..."
-            placeholderTextColor={palette.muted}
-            style={[
-              styles.promptInput,
-              {
-                color: palette.ink,
-                backgroundColor: palette.surfaceSoft,
-                borderColor: palette.border,
-              },
-            ]}
-          />
+          <Text style={[styles.fieldLabel, { color: palette.ink }]}>Kích cỡ</Text>
+          <View style={styles.chipRow}>
+            {sizeList.map((size) => (
+              <Pressable key={size} accessibilityRole="button" accessibilityState={{ selected: size === selectedSize }}
+                style={[styles.pillChip, { borderColor: size === selectedSize ? palette.accent : palette.border }]}
+                onPress={() => selectGarmentOption('size', size)}>
+                <Text style={[styles.pillText, { color: palette.ink }]}>{size}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          {!preserveSourceFrame ? (
+            <View style={styles.optionalControls}>
+              <View style={{ gap: 6 }}>
+                <Text style={[styles.fieldLabel, { color: palette.ink }]}>Tỷ lệ ảnh</Text>
+                <View style={styles.chipRow}>
+                  {(['3:4', '9:16'] as const).map((ratio) => {
+                    const active = aspectRatio === ratio;
+                    return (
+                      <Pressable
+                        key={ratio}
+                        onPress={() => setAspectRatio(ratio)}
+                        style={[
+                          styles.pillChip,
+                          {
+                            borderColor: active ? palette.accent : palette.border,
+                            backgroundColor: active ? palette.accentSoft : palette.surface,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.pillText, { color: active ? palette.accent : palette.ink }]}>
+                          {ratio}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <Text style={[styles.fieldLabel, { color: palette.ink }]}>
+                Prompt bổ sung (ánh sáng, tư thế, phụ kiện...)
+              </Text>
+              <TextInput
+                value={prompt}
+                onChangeText={setPrompt}
+                placeholder="Ví dụ: Ánh sáng studio trong trẻo, cầm túi xách nhẹ, giữ đúng chất liệu lụa..."
+                placeholderTextColor={palette.muted}
+                style={[
+                  styles.promptInput,
+                  {
+                    color: palette.ink,
+                    backgroundColor: palette.surfaceSoft,
+                    borderColor: palette.border,
+                  },
+                ]}
+              />
+            </View>
+          ) : null}
 
           <Pressable
+            disabled={photoLocked}
+            aria-checked={consentAccepted}
             onPress={() => setConsentAccepted((v) => !v)}
             style={styles.consentRow}
             accessibilityRole="checkbox"
@@ -846,9 +865,23 @@ export function TryOnStudioScreen({
             </View>
           ) : null}
 
+          {preserveSourceFrame && activeVariant && !activeAsset ? (
+            <Text style={styles.errText}>Biến thể này chưa có ảnh flat-lay để thử đồ.</Text>
+          ) : null}
+          {job || submitting ? (
+            <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={styles.jobStatus}>
+              {job ? tryOnJobLabels[job.status] : 'Đang gửi ảnh…'}
+            </Text>
+          ) : null}
+          {jobNeedsReview && job && !submitting ? (
+            <EditorialButton label={job.status === 'completed' ? 'Tải lại ảnh kết quả' : 'Kiểm tra lại job'}
+              variant="secondary" onPress={() => void runJob((signal) => followJob(job, signal))} />
+          ) : null}
           <EditorialButton
-            label={submitting ? 'Đang sinh 2 ảnh Try-On AI...' : 'Tạo 2 ảnh thử đồ AI'}
+            label={submitting ? 'Đang thử đồ…' : 'Thử đồ AI'}
             loading={submitting}
+            disabled={photoLocked || cameraActive || (user ? !aiReady || !personPhoto || !activeVariant
+              || !consentAccepted || (preserveSourceFrame && !activeAsset) : false)}
             onPress={() => void handleGenerate()}
           />
         </View>
@@ -858,15 +891,16 @@ export function TryOnStudioScreen({
           style={[
             styles.colPanel,
             isWide && styles.colHalf,
+            compact && styles.compactPanel,
             shadows.card,
             { backgroundColor: palette.surface, borderColor: palette.border },
           ]}
         >
           <View style={styles.rowBetween}>
             <Text style={[styles.sectionTitle, { color: palette.ink }]}>
-              Kết quả Studio ({aspectRatio})
+              Kết quả thử đồ
             </Text>
-            {resultUris.length > 0 ? (
+            {!compact && resultUris.length > 0 ? (
               <View style={styles.chipRow}>
                 {(['after', 'before'] as const).map((m) => (
                   <Pressable
@@ -894,64 +928,66 @@ export function TryOnStudioScreen({
             ) : null}
           </View>
 
-          {resultUris.length > 0 || progress.run ? (
+          {resultUris.length > 0 ? (
             <>
-            <View style={{ overflow: 'hidden', borderRadius: radius.md, width: '100%',
-              maxWidth: preserveSourceFrame ? 460 * resultRatio : undefined, alignSelf: 'center' }}>
-              <View
-                style={[
-                  styles.mainResultStage,
-                  {
-                    backgroundColor: palette.surfaceSoft,
-                    borderColor: palette.border,
-                    aspectRatio: resultRatio,
-                  },
-                ]}
-              >
-                {resultUris.length > 0 ? <Image
-                  source={{
-                    uri:
-                      compareMode === 'before' && personPhoto
-                        ? personPhoto.previewUri
-                        : resultUris[activeVariantIdx],
-                  }}
-                  style={styles.fullImg}
-                  resizeMode="contain"
-                  onLoad={() => progress.finish('completed')}
-                  onError={() => progress.finish('failed')}
-                /> : null}
-              </View>
-              {progress.run ? <TryOnProgress key={progress.run.started} run={progress.run} /> : null}
-            </View>
-            {resultUris.length > 0 ? <>
+              {compact && personPhoto ? (
+                <TryOnPhotoPager before={personPhoto.previewUri} after={resultUris[activeVariantIdx]}
+                  showOriginal={compareMode === 'before'} setShowOriginal={setShowOriginal}
+                  onResultLoad={recordResultDisplay} onResultError={resultError} height={previewHeight} />
+              ) : (
+                <View
+                  style={{ overflow: 'hidden', borderRadius: radius.md, width: '100%',
+                    maxWidth: preserveSourceFrame ? 460 * resultRatio : undefined, alignSelf: 'center' }}
+                >
+                  <View
+                    style={[
+                      styles.mainResultStage,
+                      {
+                        backgroundColor: palette.surfaceSoft,
+                        borderColor: palette.border,
+                        aspectRatio: resultRatio,
+                      },
+                    ]}
+                  >
+                    <Image
+                      source={{ uri: compareMode === 'before' && personPhoto ? personPhoto.previewUri : resultUris[activeVariantIdx] }}
+                      style={styles.fullImg}
+                      resizeMode="contain"
+                      onLoad={recordResultDisplay}
+                      onError={resultError}
+                    />
+                  </View>
+                </View>
+              )}
 
-              {/* 2 Generated Variants Selector */}
-              <View style={styles.variantsGrid}>
-                {resultUris.map((uri, idx) => {
-                  const active = idx === activeVariantIdx && compareMode === 'after';
-                  return (
-                    <Pressable
-                      key={uri}
-                      onPress={() => {
-                        setActiveVariantIdx(idx);
-                        setCompareMode('after');
-                      }}
-                      style={[
-                        styles.variantThumbCard,
-                        {
-                          borderColor: active ? palette.accent : palette.border,
-                          backgroundColor: palette.surfaceSoft,
-                        },
-                      ]}
-                    >
-                      <Image source={{ uri }} style={styles.thumbImg} resizeMode="cover" />
-                      <Text style={[styles.thumbLabel, { color: palette.ink }]}>
-                        Biến thể {idx + 1}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              {resultUris.length > 1 ? (
+                <View style={styles.variantsGrid}>
+                  {resultUris.map((uri, idx) => {
+                    const active = idx === activeVariantIdx && compareMode === 'after';
+                    return (
+                      <Pressable
+                        key={uri}
+                        onPress={() => {
+                          setActiveVariantIdx(idx);
+                          setCompareMode('after');
+                        }}
+                        style={[
+                          styles.variantThumbCard,
+                          {
+                            borderColor: active ? palette.accent : palette.border,
+                            backgroundColor: palette.surfaceSoft,
+                          },
+                        ]}
+                      >
+                        {!compact ? <Image source={{ uri }} style={styles.thumbImg} resizeMode="cover" /> : null}
+                        <Text style={[styles.thumbLabel, { color: palette.ink }]}>
+                          Biến thể {idx + 1}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
 
               <View style={styles.cardActions}>
                 {Platform.OS === 'web' ? (
@@ -975,7 +1011,6 @@ export function TryOnStudioScreen({
                   style={{ flex: 1 }}
                 />
               </View>
-            </> : null}
             </>
           ) : (
             <View
@@ -985,14 +1020,7 @@ export function TryOnStudioScreen({
               ]}
             >
               <Text style={[styles.emptyTitle, { color: palette.ink }]}>
-                {config?.provider === 'colab-gpu'
-                  ? 'Sẵn sàng tạo 2 ảnh AI sắc nét trên Colab T4 GPU'
-                  : 'Cần kết nối Google Colab T4 GPU để sinh ảnh thay đồ thật'}
-              </Text>
-              <Text style={[styles.emptyBody, { color: palette.muted }]}>
-                Phòng Thử Đồ AI không dùng cắt ghép 2D giả lên ảnh của bạn. Khi bật Live API + chạy
-                notebook Google Colab miễn phí (`services/ai/colab_vton_server.ipynb`), kết quả sẽ
-                trả về 2 ảnh thay trang phục ôm đúng dáng người, giữ nguyên khuôn mặt & phông nền.
+                {job?.status === 'failed' ? 'Thử đồ thất bại' : 'Ảnh AI sẽ xuất hiện tại đây'}
               </Text>
               {activeProduct && activeVariant ? (
                 <View style={styles.quickSizeBox}>
@@ -1074,14 +1102,15 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   pageTitle: { fontFamily: typography.serif, fontSize: 20, fontWeight: '700' },
-  pageSub: { fontFamily: typography.sans, fontSize: 12.5, marginTop: 2 },
-  themeToggle: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 7,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-  },
-  themeToggleText: { fontFamily: typography.sans, fontSize: 12, fontWeight: '600' },
+  compactContent: { paddingHorizontal: 10, paddingBottom: spacing.xl },
+  compactHeader: { minWidth: 0, flexBasis: '100%' },
+  compactPanel: { padding: spacing.sm, gap: spacing.sm },
+  compactCards: { flexDirection: 'column', flexWrap: 'nowrap' },
+  compactUploadCard: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto', minWidth: 0, width: '100%' },
+  compactGarment: { height: 104 },
+  compactOptions: { flexDirection: 'column' },
+  optionalControls: { gap: spacing.sm },
+  jobStatus: { color: colors.ink, fontWeight: '600' },
   columns: { gap: spacing.lg },
   columnsDesktop: { flexDirection: 'row', alignItems: 'flex-start' },
   colPanel: {
@@ -1115,19 +1144,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  camWrap: { width: '100%', height: '100%', position: 'relative', alignItems: 'center' },
-  shutterBtn: {
-    position: 'absolute',
-    bottom: 8,
-    width: 42,
-    height: 42,
-    borderRadius: 99,
-    borderWidth: 3,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shutterInner: { width: 30, height: 30, borderRadius: 99, backgroundColor: '#FFFFFF' },
   fullImg: { width: '100%', height: '100%' },
   dropHint: {
     fontFamily: typography.sans,
