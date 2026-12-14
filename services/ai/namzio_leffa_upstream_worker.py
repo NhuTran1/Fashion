@@ -10,10 +10,14 @@ from math import sqrt
 from pathlib import Path
 
 from namzio_colab_worker import MAX_BYTES
-from namzio_leffa_worker import CACHE_ROOT, CODE_REVISION, LeffaRenderer, main
+from namzio_leffa_worker import CACHE_ROOT, CODE_REVISION, LeffaRenderer, landmark_hand_mask, main
 
 MODEL_SIZE = (768, 1024)
 MAX_IMAGE_PIXELS = 16_000_000
+# ATR: áo/đầm, mặt/tóc/phụ kiện, và phần trang phục nửa dưới.
+TOP_LABELS = (4, 7)
+PROTECTED_LABELS = (1, 2, 3, 5, 6, 8, 9, 10, 11, 12, 13, 16, 17)
+ARM_LABELS = (14, 15)
 
 
 @dataclass(frozen=True)
@@ -58,6 +62,10 @@ def encode_unpadded(image, geometry, source=None, edit_mask=None):
     left, top, right, bottom = geometry.padding
     bounds = (left, top, image.width - right, image.height - bottom)
     content = image.crop(bounds)
+    if (source is None) != (edit_mask is None):
+        raise ValueError("Source and edit mask must be provided together")
+    if edit_mask is not None and (edit_mask.size != MODEL_SIZE or source.size != geometry.original):
+        raise ValueError("Invalid composite geometry")
     matte = edit_mask.crop(bounds) if edit_mask is not None else None
     target = geometry.original
     output = io.BytesIO()
@@ -98,59 +106,136 @@ def parse_generated_clothes(image, session, torch):
     return labels.argmax(axis=2)
 
 
-def garment_edit_mask(source_labels, rendered_labels, pose):
-    """Giữ vùng áo nối với thân và bảo vệ pixel ngoài vùng thay trang phục."""
+def project_hands(hand_landmarks, geometry, shape):
+    """Chiếu các điểm tay của ảnh chụp vào hệ tọa độ có padding của ATR."""
+    import numpy as np
+
+    height, width = shape
+    left, top, _, _ = geometry.padding
+    label_scale = np.asarray((width, height)) / MODEL_SIZE
+    projected = []
+    for hand in hand_landmarks if isinstance(hand_landmarks, list) else ():
+        try:
+            points = np.asarray(hand, dtype=np.float32)
+        except (TypeError, ValueError):
+            continue
+        if points.shape != (21, 2) or not np.isfinite(points).all() or not ((0 <= points) & (points <= 10000)).all():
+            continue
+        points = (points / 10000 * geometry.resized + (left, top)) * label_scale
+        palm_width = np.linalg.norm(points[5] - points[17])
+        if 2 <= palm_width <= min(width, height) * 0.22:
+            projected.append((points, palm_width))
+    return projected
+
+
+def protect_hands(protected, hands, pose_wrists):
+    """Bảo vệ lòng bàn tay và ngón tay với mép đệm nhỏ bên ngoài landmark."""
+    import cv2
+    import numpy as np
+
+    valid_area = np.ones_like(protected, dtype=bool)
+    for points, palm_width in hands:
+        if pose_wrists and min(np.linalg.norm(wrist - points[0]) for wrist in pose_wrists) > palm_width * 2.5:
+            continue
+        seeds = landmark_hand_mask(points, valid_area, (0, 0)).astype(np.uint8)
+        radius = int(np.clip(round(palm_width * 0.08), 1, 3))
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+        protected |= cv2.dilate(seeds, kernel).astype(bool)
+
+
+def garment_edit_mask(source_labels, rendered_labels, pose, geometry=None, hand_landmarks=None):
+    """Giới hạn sửa trong vùng áo, kể cả khi áo tay ngắn đổi sang tay dài."""
     import cv2
     import numpy as np
     from PIL import Image
 
     source = np.asarray(source_labels)
     rendered = np.asarray(rendered_labels)
-    old = np.isin(source, (4, 7))
-    new = np.isin(rendered, (4, 7))
+    if source.ndim != 2 or source.shape != rendered.shape:
+        return None
+    old = np.isin(source, TOP_LABELS)
+    new = np.isin(rendered, TOP_LABELS)
     old_area = np.count_nonzero(old)
     if old_area < 64 or np.count_nonzero(old & new) < old_area * 0.35:
         return None
     _, components = cv2.connectedComponents(new.astype(np.uint8))
-    ids = components[old & new]
-    new = components == np.bincount(ids).argmax()
-    points = np.asarray(pose["pose_keypoints_2d"], dtype=np.float32).reshape(-1, 2)
-    protected = np.isin(source, (1, 2, 3, 11))
+    new = components == np.bincount(components[old & new]).argmax()
+
+    protected = np.isin(source, PROTECTED_LABELS)
+    # Giữ mép tóc và khuôn mặt, kể cả khi mô hình gán nhãn cổ áo lên sát cằm.
+    head = np.isin(source, (1, 2, 3, 11)).astype(np.uint8)
+    protected |= cv2.dilate(head, np.ones((3, 3), dtype=np.uint8)).astype(bool)
+    points = np.asarray(pose.get("pose_keypoints_2d", ()), dtype=np.float32)
+    points = points.reshape(18, 2) if points.size == 36 else np.zeros((18, 2))
+    height, width = source.shape
+    rows, cols = np.ogrid[:height, :width]
+
+    def valid_joints(joints):
+        return np.isfinite(joints).all() and (joints > 1).all() and (joints < (width, height)).all()
+
     shoulders = points[[2, 5]]
     shoulder_width = np.linalg.norm(shoulders[0] - shoulders[1])
-    if np.isfinite(shoulders).all() and (shoulders > 1).all() and shoulder_width >= 12:
-        rows, cols = np.ogrid[:source.shape[0], :source.shape[1]]
+    hands = project_hands(hand_landmarks, geometry, source.shape) if geometry is not None else []
+    remaining_hands = set(range(len(hands)))
+    pose_wrists = []
+    if valid_joints(shoulders) and shoulder_width >= 12:
         arm_corridors = np.zeros_like(source, dtype=np.uint8)
         for arm_label, indices in ((15, (2, 3, 4)), (14, (5, 6, 7))):
             arm = points[list(indices)]
-            if not (np.isfinite(arm).all() and (arm > 1).all()):
+            if not valid_joints(arm) or np.linalg.norm(arm[2] - arm[1]) < 5:
+                protected |= source == arm_label
                 continue
-            # Dừng ống tay ở cổ tay và để lại khoảng nền chắc chắn phía dưới nách.
-            cv2.polylines(arm_corridors, [np.rint(arm).astype(np.int32)], False, 1,
-                          max(5, round(shoulder_width * 0.45)))
-            direction = arm[2] - arm[1]
-            beyond_wrist = (cols - arm[2, 0]) * direction[0] + (rows - arm[2, 1]) * direction[1] >= 0
-            protected |= (source == arm_label) & beyond_wrist
+            wrist = arm[2]
+            if remaining_hands:
+                nearest = min(remaining_hands, key=lambda index: np.linalg.norm(wrist - hands[index][0][0]))
+                hand, palm_width = hands[nearest]
+                if (np.linalg.norm(wrist - hand[0]) <= max(shoulder_width * 0.13, palm_width * 1.3)
+                        and np.linalg.norm(arm[1] - hand[0]) >= 5):
+                    # Điểm cổ tay từ detector bàn tay tinh chỉnh vị trí kết thúc ống tay.
+                    wrist = arm[2] = hand[0]
+                    remaining_hands.remove(nearest)
+            pose_wrists.append(wrist)
+            corridor = np.zeros_like(source, dtype=np.uint8)
+            cv2.polylines(corridor, [np.rint(arm).astype(np.int32)], False, 1,
+                          max(5, round(shoulder_width * 0.42)))
+            direction = (wrist - arm[1]) / np.linalg.norm(wrist - arm[1])
+            dx, dy = cols - wrist[0], rows - wrist[1]
+            along = dx * direction[0] + dy * direction[1]
+            across = abs(-dx * direction[1] + dy * direction[0])
+            beyond_wrist = along >= 0
+            near_hand = (along <= shoulder_width * 0.52) & (across <= shoulder_width * 0.24)
+            protected |= beyond_wrist & ((source == arm_label) | (near_hand & (source == 0)))
+            arm_corridors |= corridor & ~beyond_wrist
+
         torso_center = shoulders[:, 0].mean()
         half_width = shoulder_width * 0.72
+        torso_bottom = np.nonzero(old)[0].max() + shoulder_width * 0.1
         hips = points[[8, 11]]
-        if np.isfinite(hips).all() and (hips > 1).all():
+        if valid_joints(hips):
             depth = hips[:, 1].mean() - shoulders[:, 1].mean()
             if depth >= 12:
                 weight = np.clip((rows - shoulders[:, 1].mean()) / depth, 0, 1)
                 torso_center = torso_center + weight * (hips[:, 0].mean() - torso_center)
                 half_width = half_width * (1 - weight) + weight * (abs(hips[0, 0] - hips[1, 0]) / 2
                                                                  + shoulder_width * 0.22)
-        torso = abs(cols - torso_center) <= half_width
-        new &= (source != 0) | torso | arm_corridors.astype(bool)
-    # Dùng phần da/nền mới ở nơi vải cũ được thay bằng áo ngắn hoặc hẹp hơn.
-    revealed = old & np.isin(rendered, (0, 14, 15, 18))
+                torso_bottom = min(torso_bottom, hips[:, 1].max() + shoulder_width * 0.22)
+        torso = (abs(cols - torso_center) <= half_width) & (rows <= torso_bottom)
+        new &= old | torso | arm_corridors.astype(bool)
+    else:
+        # Khi không xác định được dáng, chỉ cho phép thay trong phần áo gốc.
+        new &= old
+        protected |= np.isin(source, ARM_LABELS)
+
+    if hands:
+        protect_hands(protected, hands, pose_wrists)
+
+    # Chỉ dùng nền hoặc da mới trong vùng vải cũ, ví dụ khi áo mới ngắn hơn.
+    revealed = old & np.isin(rendered, (0, *ARM_LABELS, 18))
     allowed = (new | revealed) & ~protected
     if np.count_nonzero(allowed) < old_area * 0.45:
         return None
     mask = Image.fromarray(allowed.astype(np.uint8) * 255).resize(MODEL_SIZE, Image.Resampling.NEAREST)
     distance = cv2.distanceTransform(np.asarray(mask), cv2.DIST_L2, 3)
-    # Chỉ chuyển tiếp bên trong vùng áo. Ngoài mask dùng đúng pixel của ảnh nguồn.
     return Image.fromarray(np.rint(np.clip(distance / 2, 0, 1) * 255).astype(np.uint8))
 
 
@@ -209,7 +294,7 @@ class UpstreamLeffaRenderer(LeffaRenderer):
             return build_mask(labels, pose, category)
         return build
 
-    def __call__(self, person, garment, category):
+    def __call__(self, person, garment, category, hand_landmarks=None):
         """Chạy suy luận upstream rồi loại bỏ phần đệm trước khi trả PNG."""
         from PIL import Image
 
@@ -225,30 +310,27 @@ class UpstreamLeffaRenderer(LeffaRenderer):
         self.torch.cuda.synchronize()
         post_started = time.perf_counter()
         generated = Image.fromarray(pixels)
-        source = edit_mask = None
         mask_started = time.perf_counter()
-        if self.input_geometry is not None:
-            labels, pose = self.input_geometry
-            try:
-                rendered_labels = parse_generated_clothes(generated.resize(labels.size), self.parsing.session, self.torch)
-                edit_mask = garment_edit_mask(labels, rendered_labels, pose)
-                if edit_mask is not None:
-                    person_stream.seek(0)
-                    with Image.open(person_stream) as photo:
-                        source = photo.convert("RGB")
-            except Exception as error:
-                edit_mask = None
-                print(f"LEFFA_COMPOSITE_FALLBACK | {type(error).__name__}", flush=True)
+        if self.input_geometry is None:
+            raise ValueError("LEFFA_EDIT_MASK_UNCERTAIN")
+        labels, pose = self.input_geometry
+        rendered_labels = parse_generated_clothes(generated.resize(labels.size), self.parsing.session, self.torch)
+        edit_mask = garment_edit_mask(labels, rendered_labels, pose, geometry, hand_landmarks)
+        if edit_mask is None:
+            raise ValueError("LEFFA_EDIT_MASK_UNCERTAIN")
+        person_stream.seek(0)
+        with Image.open(person_stream) as photo:
+            source = photo.convert("RGB")
         mask_finished = time.perf_counter()
         output, output_size = encode_unpadded(generated, geometry, source, edit_mask)
         finished = time.perf_counter()
         print(f"LEFFA_OUTPUT | source={geometry.original} | resized={geometry.resized} | "
               f"input={MODEL_SIZE} | padding={geometry.padding} | png={output_size} | "
-              f"composite={'on' if edit_mask is not None else 'fallback'} | "
+              f"composite=protected | "
               f"mask={(mask_finished - mask_started) * 1000:.1f}ms | "
               f"postprocess={(finished - post_started) * 1000:.1f}ms", flush=True)
         return output, finished - started, self.torch.cuda.max_memory_allocated()
 
 
 if __name__ == "__main__":
-    main(renderer_class=UpstreamLeffaRenderer, accepts_hand_landmarks=False, entrypoint=__file__)
+    main(renderer_class=UpstreamLeffaRenderer, accepts_hand_landmarks=True, entrypoint=__file__)

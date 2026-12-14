@@ -327,7 +327,8 @@ def run(gateway, token, backup_root, *, renderer=None, accepts_hand_landmarks=Fa
                 print(f"LEASE_EXPIRED | {job_id}", flush=True)
                 continue
             except (ValueError, RuntimeError, OSError) as failure:
-                print(f"FAILED | {job_id} | {type(failure).__name__}", flush=True)
+                reason = "LEFFA_EDIT_MASK_UNCERTAIN" if str(failure) == "LEFFA_EDIT_MASK_UNCERTAIN" else type(failure).__name__
+                print(f"FAILED | {job_id} | {reason}", flush=True)
                 request("POST", base + "/fail", accepted=(204, 404, 409, 410), headers=lease)
                 continue
             status, _ = request("POST", base + "/complete", accepted=(204, 404, 409, 410), data=image,

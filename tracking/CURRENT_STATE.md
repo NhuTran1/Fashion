@@ -1,5 +1,10 @@
 # CURRENT_STATE — snapshot ngắn cho AI
 
+**Leffa v6 cho ảnh camera — REVIEW**
+
+- Dựa trên nhánh feature/AI, commit 090cc41. Notebook leffa_camera_fit chỉ chứa cell launcher và các worker hiện tại. Thử áo ghép kết quả vào vùng áo, bảo vệ pixel mặt, quần, nền và bàn tay theo nhãn/landmark. Luồng xác nhận chờ điểm tay tối đa 900 ms.
+- Kiểm tra Leffa trên CPU, 9 ca hình học camera, 5 ca gateway/try-on Node và typecheck Expo đạt. Chưa xác minh inference thật trên GPU T4. Xem cách chạy và kịch bản hai áo trên cùng ảnh trong services/ai/COLAB_DEV.md.
+
 ## Catalog demo áo · 2026-12-14 · REVIEW
 
 - Chủ dự án duyệt giữ hai mẫu Linen và Heavyweight, thêm 40 mẫu áo và ẩn 12 mẫu demo cũ. MySQL NAMZIO `127.0.0.1:3307` đã áp dụng migration `20261214000000_add_product_image_color`. Catalog công khai có 42 mẫu, 607 SKU, 22 tên màu và 154 ảnh JPEG flat-lay. Tồn cũ của hai mẫu được giữ nguyên. Script demo local và ảnh fixture ghi trong README.

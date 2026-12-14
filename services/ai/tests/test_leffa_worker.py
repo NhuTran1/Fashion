@@ -22,8 +22,9 @@ class LeffaWorkerTest(unittest.TestCase):
         labels[100:140, 170:215] = 11
         labels[160:315, 145:235] = 4
         labels[176:201, 65:145] = 15
+        labels[315:450, 145:235] = 6
         changed = labels.copy()
-        changed[160:320, 137:242] = 4
+        changed[160:360, 137:242] = 4
         changed[173:204, 63:145] = 4
         changed[201:265, 98:153] = 4
         changed[290:315, 173:206] = 18
@@ -38,7 +39,7 @@ class LeffaWorkerTest(unittest.TestCase):
         geometry = upstream.SourceGeometry(upstream.MODEL_SIZE, upstream.MODEL_SIZE, 1, (0, 0, 0, 0))
         png, _ = upstream.encode_unpadded(rendered, geometry, original, matte)
         with Image.open(io.BytesIO(png)) as result:
-            for point in ((360, 220), (140, 376), (200, 474), (600, 500)):
+            for point in ((360, 220), (140, 376), (200, 474), (600, 500), (360, 640), (390, 700)):
                 self.assertEqual(result.getpixel(point), original.getpixel(point))
             for point in ((380, 410), (210, 374), (376, 600)):
                 self.assertEqual(result.getpixel(point), rendered.getpixel(point))
@@ -66,6 +67,7 @@ class LeffaWorkerTest(unittest.TestCase):
         ), inference_mode=nullcontext)
 
         def predict(_renderer, person, _garment, *_args, **_kwargs):
+            _renderer.input_geometry = Image.new("L", (384, 512)), {}
             with Image.open(person) as photo:
                 raw = Image.new("RGB", upstream.MODEL_SIZE, (0, 255, 0))
                 width, height = photo.size
@@ -78,6 +80,7 @@ class LeffaWorkerTest(unittest.TestCase):
             return np.asarray(raw), None, None
 
         renderer.predict = Mock(side_effect=predict)
+        renderer.parsing = SimpleNamespace(session=None)
         for width, height, orientation in ((838, 472, 1), (768, 1024, 1), (1024, 1024, 1), (472, 838, 6)):
             expected = (height, width) if orientation == 6 else (width, height)
             with self.subTest(original=(width, height), orientation=orientation):
@@ -86,13 +89,72 @@ class LeffaWorkerTest(unittest.TestCase):
                 exif[274] = orientation
                 stream = io.BytesIO()
                 photo.save(stream, format="JPEG", exif=exif)
-                png, _, _ = renderer(stream.getvalue(), b"unused", "tops")
+                with patch.object(upstream, "parse_generated_clothes", return_value=None), patch.object(
+                    upstream, "garment_edit_mask", return_value=Image.new("L", upstream.MODEL_SIZE, 255)
+                ):
+                    png, _, _ = renderer(stream.getvalue(), b"unused", "tops")
                 with Image.open(io.BytesIO(png)) as result:
                     self.assertEqual((result.format, result.size), ("PNG", expected))
                     self.assertEqual(result.getpixel((0, 0)), (140, 0, 40))
                     self.assertEqual(result.getpixel((expected[0] - 1, expected[1] - 1)), (0, 80, 160))
                     self.assertEqual(result.getpixel((expected[0] // 2, 0)), (255, 255, 255))
                 self.assertEqual(renderer.predict.call_args.kwargs, {"step": 50})
+
+    def test_normalized_hand_landmarks_protect_palm_in_landscape_padded_frame(self):
+        geometry = upstream.SourceGeometry((1280, 720), (768, 432), 0.6, (0, 296, 0, 296))
+        protected = np.zeros((512, 384), dtype=bool)
+        hand = np.tile((5000, 5100), (21, 1))
+        hand[0], hand[5], hand[9], hand[13], hand[17] = (
+            (5000, 5600), (4650, 5100), (4900, 4900), (5150, 4900), (5400, 5100))
+        hands = upstream.project_hands([hand.tolist()], geometry, protected.shape)
+        upstream.protect_hands(protected, hands, [])
+        self.assertTrue(protected[258, 192])
+        self.assertFalse(protected[510, 192])
+        self.assertFalse(protected[110, 192])
+
+    def test_camera_wrist_corrects_short_openpose_forearm(self):
+        source = np.zeros((512, 384), dtype=np.uint8)
+        source[160:315, 145:235] = 4
+        source[176:201, 45:145] = 15
+        rendered = source.copy()
+        rendered[176:201, 45:145] = 4
+        pose = np.zeros((18, 2))
+        pose[2], pose[3], pose[4], pose[5] = (150, 185), (120, 190), (80, 190), (230, 185)
+
+        geometry = upstream.SourceGeometry(upstream.MODEL_SIZE, upstream.MODEL_SIZE, 1, (0, 0, 0, 0))
+        camera_landmarks = np.tile((58, 190), (21, 1))
+        camera_landmarks[0], camera_landmarks[5], camera_landmarks[9], camera_landmarks[13], camera_landmarks[17] = (
+            (69, 190), (59, 183), (53, 187), (54, 192), (57, 197))
+        camera_landmarks = np.rint(camera_landmarks / (384, 512) * 10000).astype(int)
+        keypoints = {"pose_keypoints_2d": pose}
+        without_camera = upstream.garment_edit_mask(source, rendered, keypoints, geometry)
+        with_camera = upstream.garment_edit_mask(source, rendered, keypoints, geometry, [camera_landmarks.tolist()])
+        self.assertEqual(without_camera.getpixel((150, 380)), 0)
+        self.assertEqual(with_camera.getpixel((150, 380)), 255)
+        self.assertEqual(with_camera.getpixel((113, 380)), 0)
+
+    def test_no_pose_preserves_exposed_forearm_and_ignores_generated_spill(self):
+        original = np.zeros((512, 384), dtype=np.uint8)
+        original[150:330, 130:250] = 4
+        original[190:215, 70:130] = 14
+        rendered = original.copy()
+        rendered[175:235, 55:130] = 4
+        matte = upstream.garment_edit_mask(original, rendered, {})
+        self.assertIsNotNone(matte)
+        self.assertEqual(matte.getpixel((170, 405)), 0)
+        self.assertEqual(matte.getpixel((360, 450)), 255)
+
+    def test_upstream_rejects_unmasked_output(self):
+        renderer = upstream.UpstreamLeffaRenderer.__new__(upstream.UpstreamLeffaRenderer)
+        renderer.steps = 50
+        renderer.torch = SimpleNamespace(cuda=SimpleNamespace(
+            synchronize=Mock(), reset_peak_memory_stats=Mock(),
+        ), inference_mode=nullcontext)
+        renderer.predict = Mock(return_value=(np.zeros((1024, 768, 3), dtype=np.uint8), None, None))
+        source = io.BytesIO()
+        Image.new("RGB", (1280, 720)).save(source, format="PNG")
+        with self.assertRaisesRegex(ValueError, "LEFFA_EDIT_MASK_UNCERTAIN"):
+            renderer(source.getvalue(), b"unused", "tops")
 
     def test_upstream_png_respects_byte_limit_with_proportional_fallback(self):
         raw = Image.fromarray(np.random.default_rng(42).integers(0, 256, (1024, 768, 3), dtype=np.uint8))

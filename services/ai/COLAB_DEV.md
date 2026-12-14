@@ -34,6 +34,32 @@ Chọn Tesla T4 và chạy cell **START_NAMZIO_WORKER**. Sau `WORKER_READY`, m�
 
 Giữ cửa sổ PowerShell chạy launcher trong suốt phiên. Chờ dòng `NAMZIO Web http://localhost:8081` và kiểm tra API từ cửa sổ PowerShell thứ hai bằng `curl.exe -i "http://127.0.0.1:3000/api/v1/products"`. HTTP 200 với JSON có `items` và `total` xác nhận API đọc được catalog. Nếu thấy `curl (7)`, xem cửa sổ launcher để biết NestJS còn biên dịch hay tiến trình đã dừng. Nếu `curl` trả HTTP 500 thì API đã nhận request. Kiểm tra lại kết nối MySQL và log NestJS.
 
+## Notebook Leffa v6 cho ảnh camera
+
+Dùng [leffa_camera_fit.ipynb](leffa_camera_fit.ipynb) trong Colab. Notebook này lấy cell khởi chạy từ bản v5 và nhúng mã worker v6. Worker ghép kết quả vào vùng áo, giữ pixel gốc của mặt, quần và bàn tay đã nhận diện. Khi không xác định được vùng áo đủ tin cậy, job báo lỗi và log ghi mã `LEFFA_EDIT_MASK_UNCERTAIN`.
+
+Trên macOS, dùng MySQL dev và khai báo các biến sau trong `.env` local của checkout. `TRYON_FASHN_ASSETS` là đường dẫn tuyệt đối đến tệp ánh xạ ảnh flat-lay đã duyệt ở trên. Dùng cổng trống và đổi origin Web tương ứng nếu đang chạy bản cửa hàng ở 3000/8081.
+
+```dotenv
+APP_HOST=127.0.0.1
+APP_PORT=3014
+AUTH_WEB_ORIGIN=http://localhost:8084
+AUTH_DEV_HTTP_CORS=true
+TRYON_ENABLED=true
+TRYON_PROVIDER=fashn-colab-dev
+TRYON_FASHN_TOPS_ONLY=true
+TRYON_GATEWAY_PORT=3114
+```
+
+Thêm `DATABASE_URL`, `TRYON_WORKER_TOKEN` và `TRYON_FASHN_ASSETS` bằng giá trị dev của bạn. Sau khi cài dependencies và tạo Prisma client cho checkout, mở API và Expo ở hai terminal:
+
+```sh
+npm run start:dev -w @fashioncommerce/api
+EXPO_PUBLIC_USE_MOCK=false EXPO_PUBLIC_API_BASE_URL=http://localhost:3014/api/v1 npm run web -w @fashioncommerce/mobile -- --localhost --port 8084
+```
+
+Mở tunnel dev đến cổng worker `3114` bằng domain ngrok của bạn. Colab Secrets cần `NAMZIO_GATEWAY_URL` của tunnel và cùng `TRYON_WORKER_TOKEN`. Sau `WORKER_READY`, thử một áo thun và một sơ mi dài tay trên cùng ảnh. Đối chiếu mặt, màu quần, bàn tay và đường kết thúc ống tay trong hai kết quả.
+
 ## Giao thức gateway dev
 
 - `GET /worker/v1/health`, `POST /worker/v1/heartbeat` và `POST /worker/v1/claim` dùng Bearer token. Heartbeat và claim dùng thêm `X-Worker-Id` UUID.

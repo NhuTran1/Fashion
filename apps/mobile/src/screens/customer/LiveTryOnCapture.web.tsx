@@ -195,7 +195,10 @@ export function useLiveTryOnCapture({
   const reviewPhoto = showReview ? photo : null;
   const devicePhoto = reviewPhoto?.source === 'device' ? reviewPhoto : null;
   const handWorker = useRef<Worker | null>(null);
-  const reviewedHands = useRef<{ blob: Blob; hands: [number, number][][] } | null>(null);
+  const reviewedHands = useRef<{
+    blob: Blob;
+    result: Promise<[number, number][][] | undefined>;
+  } | null>(null);
   const handPhotoId = useRef(0);
 
   useEffect(() => () => {
@@ -203,28 +206,28 @@ export function useLiveTryOnCapture({
     handWorker.current = null;
   }, []);
 
-  // Nhận diện trong lúc xem lại ảnh. Gửi ảnh không chờ worker.
+  // Nhận diện trên đúng ảnh chuẩn bị gửi, kể cả khi khách xác nhận sớm.
   useEffect(() => {
     if (!fashn || !reviewPhoto) return;
     const { blob } = reviewPhoto;
     const id = ++handPhotoId.current;
     let active = true;
-    reviewedHands.current = null;
+    let complete: (hands?: [number, number][][]) => void = () => undefined;
+    const result = new Promise<[number, number][][] | undefined>((resolve) => { complete = resolve; });
+    reviewedHands.current = { blob, result };
     try {
       const worker = handWorker.current ??= new Worker('/tryon-hand-worker.js');
       worker.onmessage = ({ data }) => {
-        if (active && data.id === id && data.hands.length > 0) {
-          reviewedHands.current = { blob, hands: data.hands };
-        }
+        if (active && data.id === id) complete(data.hands?.length ? data.hands : undefined);
       };
       void createImageBitmap(blob).then(bitmap => {
         if (active) worker.postMessage({ id, bitmap }, [bitmap]);
         else bitmap.close();
-      }).catch(() => undefined);
+      }).catch(() => complete());
     } catch {
-      // Trình duyệt thiếu Worker vẫn gửi ảnh theo luồng hiện tại.
+      complete();
     }
-    return () => { active = false; };
+    return () => { active = false; complete(); };
   }, [fashn, reviewPhoto]);
 
   useEffect(() => {
@@ -413,10 +416,24 @@ export function useLiveTryOnCapture({
       progress.start();
       setJob(null);
       setResult('');
+      const check = reviewedHands.current;
+      let hands: [number, number][][] | undefined;
+      if (check?.blob === reviewPhoto.blob) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          hands = await Promise.race([
+            check.result,
+            new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), 900); }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (signal.aborted) return;
       const upload = await fashionApi.uploadTryOnPerson(
         { blob: reviewPhoto.blob, fileName: reviewPhoto.fileName, mimeType: reviewPhoto.blob.type },
         true,
-        reviewedHands.current?.blob === reviewPhoto.blob ? reviewedHands.current.hands : undefined,
+        hands,
       );
       if (signal.aborted) return;
       const created = await fashionApi.createTryOnJob({
@@ -619,6 +636,12 @@ export function TryOnAiSection({
               Chụp ảnh từ camera hoặc tải ảnh người để bắt đầu thử đồ AI.
             </p>
           )}
+
+          {reviewPhoto && job?.status === 'failed' ? (
+            <p style={{ fontSize: 12, margin: 0, color: '#64706A' }}>
+              Nếu thử lại vẫn lỗi, chụp với ánh sáng đều và để hai cổ tay cách thân người trong khung hình.
+            </p>
+          ) : null}
 
           {reviewPhoto && (!job || job.status === 'failed') ? (
             <>
