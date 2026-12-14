@@ -30,7 +30,7 @@ export type AppRoute =
   | { name: 'profile' }
   | {
       name: 'admin';
-      tab?: 'catalog' | 'inventory' | 'orders' | 'reviews' | 'users';
+      tab?: 'categories' | 'products' | 'catalog' | 'inventory' | 'orders' | 'reviews' | 'users';
     };
 
 interface ToastBanner {
@@ -80,15 +80,31 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const route = history[history.length - 1];
 
-  /** Display a transient notification banner to the user. */
+  /** Hiển thị thông báo toast, chống trùng lặp liên tiếp cùng nội dung và tone. */
   const showToast = useCallback((tone: ToastBanner['tone'], message: string) => {
-    setToast({ id: Date.now(), tone, message });
+    setToast((prev) => {
+      if (prev && prev.tone === tone && prev.message === message) {
+        return prev;
+      }
+      return { id: Date.now(), tone, message };
+    });
   }, []);
 
   /** Dismiss the active notification banner. */
   const clearToast = useCallback(() => {
     setToast(null);
   }, []);
+
+  // Tự ẩn toast success/info sau 5 giây; giữ nguyên toast error để người dùng tự xử lý.
+  useEffect(() => {
+    if (!toast || toast.tone === 'error') {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setToast((current) => (current?.id === toast.id ? null : current));
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   /** Push a new route onto the navigation history stack. */
   const navigate = useCallback((next: AppRoute) => {

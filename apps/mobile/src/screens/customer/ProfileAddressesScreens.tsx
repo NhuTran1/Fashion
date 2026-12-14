@@ -1,6 +1,8 @@
+import { Feather } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { fashionApi } from '../../api/client';
+import { AddressMapPicker, type SelectedMapPoint } from '../../components/AddressMapPicker';
 import { FadeSlideIn } from '../../components/Motion';
 import {
   EditorialButton,
@@ -9,8 +11,8 @@ import {
   StatusBadge,
 } from '../../components/UiPrimitives';
 import { useApp } from '../../state/AppContext';
-import { colors, radius, shadows, spacing, typography } from '../../theme/tokens';
-import { Address, EntityId } from '../../types/api';
+import { breakpoints, colors, iconSize, radius, shadows, spacing, typography } from '../../theme/tokens';
+import { Address, ApiClientError, EntityId } from '../../types/api';
 
 /** Authenticated user profile screen supporting getMe and logout (M1-09). */
 export function ProfileScreen(): React.ReactElement {
@@ -108,6 +110,9 @@ export function ProfileScreen(): React.ReactElement {
 /** Customer address book screen supporting listAddresses, createAddress, and updateAddress. */
 export function AddressesScreen(): React.ReactElement {
   const { user, navigate, goBack, handleApiError, showToast } = useApp();
+  const { width } = useWindowDimensions();
+  const isTwoCol = width >= 640;
+  const isCompact = width < breakpoints.mobile;
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -117,7 +122,10 @@ export function AddressesScreen(): React.ReactElement {
   const [editingId, setEditingId] = useState<EntityId | null>(null);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
+  const [province, setProvince] = useState('');
+  const [ward, setWard] = useState('');
   const [addressText, setAddressText] = useState('');
+  const [mapPoint, setMapPoint] = useState<SelectedMapPoint | null>(null);
   const [isDefault, setIsDefault] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -133,7 +141,19 @@ export function AddressesScreen(): React.ReactElement {
         setShowForm(true);
       }
     } catch (err) {
-      setLoadError(handleApiError(err, 'Không thể tải danh sách địa chỉ.'));
+      if (err instanceof ApiClientError && err.status === 403) {
+        if (err.code === 'INVALID_ORIGIN') {
+          setLoadError(
+            `Truy cập bị từ chối (403 INVALID_ORIGIN): Origin Web hiện tại chưa khớp AUTH_WEB_ORIGIN trên backend. [${err.requestId}]`,
+          );
+        } else {
+          setLoadError(
+            `Không có quyền truy cập sổ địa chỉ (403 ${err.code}): Chỉ tài khoản Khách hàng sở hữu mới được đọc địa chỉ. [${err.requestId}]`,
+          );
+        }
+      } else {
+        setLoadError(handleApiError(err, 'Không thể tải danh sách địa chỉ.'));
+      }
     } finally {
       setLoading(false);
     }
@@ -150,16 +170,28 @@ export function AddressesScreen(): React.ReactElement {
   /** Open form pre-filled to edit an existing address or blank to create a new one. */
   const openEditor = (addr?: Address) => {
     setSaveError(null);
+    setMapPoint(null);
     if (addr) {
       setEditingId(addr.id);
       setName(addr.name);
       setPhone(addr.phone);
-      setAddressText(addr.addressText);
+      const parts = addr.addressText.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts.length >= 3) {
+        setProvince(parts[parts.length - 1]);
+        setWard(parts[parts.length - 2]);
+        setAddressText(parts.slice(0, -2).join(', '));
+      } else {
+        setProvince('');
+        setWard('');
+        setAddressText(addr.addressText);
+      }
       setIsDefault(addr.isDefault);
     } else {
       setEditingId(null);
       setName('');
       setPhone('');
+      setProvince('');
+      setWard('');
       setAddressText('');
       setIsDefault(addresses.length === 0);
     }
@@ -169,25 +201,35 @@ export function AddressesScreen(): React.ReactElement {
   /** Submit new or updated address while preserving user inputs if save fails. */
   const handleSave = async () => {
     setSaveError(null);
-    if (!name.trim() || !phone.trim() || !addressText.trim()) {
-      setSaveError('Vui lòng nhập đầy đủ tên người nhận, số điện thoại và địa chỉ.');
+    const trimmedName = name.trim();
+    const trimmedPhone = phone.trim();
+    const fullAddress = [addressText.trim(), ward.trim(), province.trim()]
+      .filter(Boolean)
+      .join(', ');
+
+    if (!trimmedName || !trimmedPhone || !addressText.trim()) {
+      setSaveError('Vui lòng nhập đầy đủ tên người nhận, số điện thoại và địa chỉ chi tiết.');
+      return;
+    }
+    if (!/^[0-9+\-\s]{9,15}$/.test(trimmedPhone)) {
+      setSaveError('Số điện thoại chưa hợp lệ (cần từ 9–15 chữ số).');
       return;
     }
     setSaving(true);
     try {
       if (editingId) {
         await fashionApi.updateAddress(editingId, {
-          name: name.trim(),
-          phone: phone.trim(),
-          addressText: addressText.trim(),
+          name: trimmedName,
+          phone: trimmedPhone,
+          addressText: fullAddress,
           isDefault,
         });
         showToast('success', 'Đã cập nhật địa chỉ giao hàng.');
       } else {
         await fashionApi.createAddress({
-          name: name.trim(),
-          phone: phone.trim(),
-          addressText: addressText.trim(),
+          name: trimmedName,
+          phone: trimmedPhone,
+          addressText: fullAddress,
           isDefault,
         });
         showToast('success', 'Đã thêm địa chỉ giao hàng mới.');
@@ -218,8 +260,19 @@ export function AddressesScreen(): React.ReactElement {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.rowBetween}>
-        <EditorialButton label="Quay lại" variant="secondary" compact onPress={goBack} />
-        <EditorialButton label="Thêm địa chỉ mới" compact onPress={() => openEditor()} />
+        <EditorialButton
+          label="Quay lại"
+          variant="secondary"
+          size="sm"
+          icon={<Feather name="arrow-left" size={iconSize.xs} color={colors.ink} />}
+          onPress={goBack}
+        />
+        <EditorialButton
+          label={isCompact ? 'Thêm mới' : 'Thêm địa chỉ mới'}
+          size="sm"
+          icon={<Feather name="plus" size={iconSize.xs} color="#FFFFFF" />}
+          onPress={() => openEditor()}
+        />
       </View>
 
       <Text style={styles.title}>Địa chỉ giao hàng</Text>
@@ -284,31 +337,76 @@ export function AddressesScreen(): React.ReactElement {
 
       {showForm ? (
         <FadeSlideIn distance={12}>
-          <View style={[styles.card, shadows.card]}>
+          <View style={[styles.card, isCompact && styles.cardMobile, shadows.card]}>
             <Text style={styles.formHeading}>
               {editingId ? 'Cập nhật địa chỉ' : 'Thêm địa chỉ nhận hàng'}
             </Text>
             {saveError ? <Text style={styles.errorText}>{saveError}</Text> : null}
-            <FieldInput label="Tên người nhận" value={name} onChangeText={setName} />
+
+            <View style={isTwoCol ? styles.twoColRow : undefined}>
+              <View style={isTwoCol ? styles.colHalf : undefined}>
+                <FieldInput
+                  label="Tên người nhận *"
+                  placeholder="Nguyễn Văn A"
+                  value={name}
+                  onChangeText={setName}
+                />
+              </View>
+              <View style={isTwoCol ? styles.colHalf : undefined}>
+                <FieldInput
+                  label="Số điện thoại *"
+                  placeholder="0901234567"
+                  value={phone}
+                  onChangeText={setPhone}
+                  keyboardType="phone-pad"
+                />
+              </View>
+            </View>
+
+            <View style={isTwoCol ? styles.twoColRow : undefined}>
+              <View style={isTwoCol ? styles.colHalf : undefined}>
+                <FieldInput
+                  label="Tỉnh / Thành phố"
+                  placeholder="TP. Hồ Chí Minh"
+                  value={province}
+                  onChangeText={setProvince}
+                />
+              </View>
+              <View style={isTwoCol ? styles.colHalf : undefined}>
+                <FieldInput
+                  label="Phường / Xã"
+                  placeholder="Phường Bến Nghé"
+                  value={ward}
+                  onChangeText={setWard}
+                />
+              </View>
+            </View>
+
+            <AddressMapPicker selectedPoint={mapPoint} onSelectPoint={setMapPoint} />
+
             <FieldInput
-              label="Số điện thoại"
-              value={phone}
-              onChangeText={setPhone}
-              keyboardType="phone-pad"
-            />
-            <FieldInput
-              label="Địa chỉ chi tiết"
+              label="Địa chỉ chi tiết *"
+              placeholder="Số nhà, tên đường, tòa nhà..."
               value={addressText}
               onChangeText={setAddressText}
               multiline
             />
-            <Pressable onPress={() => setIsDefault((v) => !v)} style={styles.checkboxRow}>
-              <View style={[styles.checkboxBox, isDefault && styles.checkboxChecked]} />
+            <Pressable
+              onPress={() => setIsDefault((v) => !v)}
+              style={styles.checkboxRow}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: isDefault }}
+            >
+              <View style={[styles.checkboxBox, isDefault && styles.checkboxChecked]}>
+                {isDefault ? <Feather name="check" size={13} color="#FFFFFF" /> : null}
+              </View>
               <Text style={styles.checkboxLabel}>Đặt làm địa chỉ giao hàng mặc định</Text>
             </Pressable>
             <View style={styles.addrActions}>
               <EditorialButton
                 label="Lưu địa chỉ"
+                size="md"
+                maxWidth={200}
                 loading={saving}
                 onPress={() => void handleSave()}
               />
@@ -316,6 +414,8 @@ export function AddressesScreen(): React.ReactElement {
                 <EditorialButton
                   label="Hủy"
                   variant="secondary"
+                  size="md"
+                  maxWidth={120}
                   disabled={saving}
                   onPress={() => setShowForm(false)}
                 />
@@ -346,6 +446,17 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     padding: spacing.xl,
     gap: spacing.md,
+  },
+  cardMobile: {
+    padding: spacing.lg,
+  },
+  twoColRow: {
+    flexDirection: 'row',
+    gap: spacing.md,
+  },
+  colHalf: {
+    flex: 1,
+    minWidth: 0,
   },
   rowBetween: {
     flexDirection: 'row',
@@ -386,6 +497,8 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     borderRadius: 6,
     backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   checkboxChecked: { backgroundColor: colors.accent, borderColor: colors.accent },
   checkboxLabel: { fontFamily: typography.sans, fontSize: 13, color: colors.ink },

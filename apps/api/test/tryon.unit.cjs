@@ -259,9 +259,10 @@ test('C3.1 MOCK: Web upload consent, validation, provider contract and private r
     'X-CSRF-Token': csrfToken(CUST_1_WEB_TOKEN),
   };
   const other = { Authorization: `Bearer ${CUST_2_TOKEN}` };
-  const upload = (headers, bytes = captured) => {
+  const upload = (headers, bytes = captured, hands) => {
     const form = new FormData();
     form.append('consent', 'true');
+    if (hands) form.append('handLandmarks', JSON.stringify(hands));
     form.append(
       'file',
       new Blob([bytes], { type: 'image/png' }),
@@ -285,7 +286,7 @@ test('C3.1 MOCK: Web upload consent, validation, provider contract and private r
   );
   assert.equal(calls.length, 0);
 
-  const uploaded = await upload(web);
+  const uploaded = await upload(web, captured, [Array.from({ length: 21 }, () => [2500, 5000])]);
   assert.equal(uploaded.status, 201);
   const { key } = await uploaded.json();
   const create = await fetch(`${base}/jobs`, {
@@ -313,6 +314,7 @@ test('C3.1 MOCK: Web upload consent, validation, provider contract and private r
   const [{ input, signal }] = calls;
   assert.ok(signal instanceof AbortSignal);
   assert.deepEqual(input.personImage.bytes, captured);
+  assert.equal(input.personImage.handLandmarks, undefined);
   assert.deepEqual(input.garment.image, {
     bytes: garment,
     contentType: 'image/png',

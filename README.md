@@ -19,7 +19,7 @@ npm run db:generate --workspace apps/api
 npm run start:dev --workspace apps/api
 ```
 
-Trong một terminal khác, gọi `Invoke-RestMethod http://127.0.0.1:3000/api/v1/health`. API trả HTTP 200 với `{"status":"ok"}`. Endpoint kiểm tra tiến trình HTTP, còn tình trạng MySQL được theo dõi bằng healthcheck Docker. `GET /` vẫn dùng được để kiểm tra scaffold.
+Trong một terminal khác, gọi `Invoke-RestMethod http://127.0.0.1:3000/api/v1/health`. API trả HTTP 200 với `{"status":"ok"}`. Để kiểm tra cả kết nối MySQL, gọi `GET /api/v1/products` sau khi chuẩn bị database dev. `GET /` vẫn dùng được để kiểm tra scaffold.
 
 API đọc `APP_HOST` và `APP_PORT` từ `.env` ở root, mặc định `127.0.0.1` và `3000`. Biến môi trường đã có trong terminal được ưu tiên. `APP_HOST` nhận địa chỉ IP, `APP_PORT` nhận số nguyên từ 1 đến 65535. Khi có shell Expo trong `apps/mobile`, dùng [quy ước workspace trong tài liệu bàn giao](contracts/README.md).
 
@@ -58,7 +58,49 @@ npm test --workspace apps/api
 | `apps/api/src/api-exception.filter.ts` | Trả lỗi JSON có `code`, `message` và `requestId`. |
 | `apps/api/dist/` | JavaScript do build sinh ra để Node.js chạy. Khi cần sửa API, sửa mã TypeScript tương ứng trong `src`. |
 
-## MySQL local với Docker Compose
+## MySQL cho NAMZIO Integration Review trên Windows
+
+Dùng instance MySQL 8.0.41 riêng tại `127.0.0.1:3307`, với database `fashioncommerce_dev` trong `storage/local/mysql-dev-3307/data`. Giữ `DATABASE_URL` trong `.env` trỏ tới địa chỉ này. Dành cổng `3307` cho instance NAMZIO. Windows service `MySQL80` dùng `3306`. Phần Docker bên dưới dành cho môi trường riêng.
+
+Instance NAMZIO chạy dưới dạng tiến trình riêng. Chạy đoạn sau bằng PowerShell của tài khoản Windows bạn dùng để mở NAMZIO, từ thư mục gốc repository, trước khi mở launcher. Nếu `3307` đang mở, đoạn lệnh bỏ qua việc tạo thêm tiến trình. Bước truy vấn ở dưới xác định instance đang giữ cổng.
+
+```powershell
+$mysqlBin = 'C:\Program Files\MySQL\MySQL Server 8.0\bin'
+$mysqlDev = (Resolve-Path -LiteralPath 'storage/local/mysql-dev-3307' -ErrorAction Stop).Path
+$mysqlData = Join-Path $mysqlDev 'data'
+if (-not (Test-Path -LiteralPath (Join-Path $mysqlData 'fashioncommerce_dev') -PathType Container)) {
+    throw 'Thiếu thư mục dữ liệu NAMZIO hiện có.'
+}
+if (-not (Test-NetConnection 127.0.0.1 -Port 3307 -InformationLevel Quiet -WarningAction SilentlyContinue)) {
+    $mysqlArgs = @(
+        '--no-defaults'
+        ('--datadir="{0}"' -f $mysqlData)
+        '--port=3307'
+        '--bind-address=127.0.0.1'
+        '--mysqlx=OFF'
+        ('--pid-file="{0}"' -f (Join-Path $mysqlDev 'mysqld.pid'))
+        ('--log-error="{0}"' -f (Join-Path $mysqlDev 'mysql-error.log'))
+    )
+    Start-Process -FilePath (Join-Path $mysqlBin 'mysqld.exe') -ArgumentList $mysqlArgs `
+        -WorkingDirectory $mysqlDev -WindowStyle Hidden
+}
+```
+
+Chờ MySQL sẵn sàng rồi chạy truy vấn. Nhập mật khẩu ứng dụng từ `.env` khi được hỏi.
+
+```powershell
+& "$mysqlBin\mysql.exe" --no-defaults --protocol=TCP --ssl-mode=REQUIRED `
+    -h 127.0.0.1 -P 3307 -u fashioncommerce_dev -p -D fashioncommerce_dev `
+    -e 'SELECT @@port, @@datadir, DATABASE(); SELECT COUNT(*) FROM products;'
+```
+
+Kết quả phải có cổng `3307`, đường dẫn dưới `storage\local\mysql-dev-3307\data`, database `fashioncommerce_dev` và số sản phẩm hiện có. Nếu thấy đường dẫn khác thì dừng tại bước này để xác định tiến trình đang giữ cổng. Nếu nhận `ERROR 2003 ... (10061)`, kết nối TCP bị từ chối trước bước xác thực. Kiểm tra cổng bằng `Test-NetConnection 127.0.0.1 -Port 3307 -InformationLevel Quiet` và xem log khởi động bằng `Get-Content (Join-Path $mysqlDev 'mysql-error.log') -Tail 20`. Nếu MySQL trả `ERROR 1045 (Access denied)`, kiểm tra tài khoản và mật khẩu ứng dụng.
+
+Sau khi truy vấn thành công, dùng phiên NAMZIO đang mở. Nếu cần mở phiên mới, chạy `powershell -File .\scripts\start-tryon-dev.ps1` từ thư mục gốc để khởi động API, Web và gateway theo [hướng dẫn Try-On](services/ai/COLAB_DEV.md). Kiểm tra catalog bằng `curl.exe -i "http://127.0.0.1:3000/api/v1/products"`. Kết quả mong đợi là HTTP 200 và JSON có `items` cùng `total`.
+
+`GET /api/v1/health` kiểm tra tiến trình HTTP. Dùng `GET /api/v1/products` để xác nhận NestJS thực sự đọc được dữ liệu từ MySQL, kể cả khi Expo Web đã mở.
+
+## MySQL local với Docker Compose cho môi trường riêng
 
 Khởi động Docker Desktop, rồi sao chép `.env.example` thành `.env` nếu chưa có. Điền hai mật khẩu khác nhau cho `DB_PASSWORD` (tài khoản ứng dụng) và `MYSQL_ROOT_PASSWORD` (quản trị MySQL). Git bỏ qua `.env`.
 
@@ -104,6 +146,17 @@ Sau khi chạy migration trên database local dành cho dev hoặc test, giữ `
 ```powershell
 npm run db:seed --workspace apps/api
 ```
+
+Catalog demo Web/Android dùng database NAMZIO local ở cổng `3307`. Sau khi database đã có hai sản phẩm Sơ mi Linen Cổ Trụ Poplin và Áo Thun Heavyweight 260gsm, chạy từ thư mục gốc:
+
+```powershell
+node --env-file=.env node_modules/prisma/build/index.js migrate deploy --config apps/api/prisma.config.ts
+npm.cmd run db:generate --workspace apps/api
+npm.cmd run build --workspace apps/api
+node --env-file=.env scripts/seed-demo-catalog.cjs
+```
+
+Danh sách mẫu và ảnh flat-lay nằm trong `apps/api/fixtures/demo-catalog`. Script thêm 40 mẫu áo, ẩn nhóm 12 mẫu demo cũ theo slug và giữ tồn hiện có khi chạy lại. `product_images.color` gắn ảnh vào màu của SKU trong `product_variants`. Nếu `.env` có `TRYON_FASHN_ASSETS`, script cập nhật danh sách ảnh Try-On local. Phiên Leffa khởi động bằng launcher mới đọc trực tiếp danh sách này. Nếu đang dùng phiên cũ tạo bản sao tạm, mở lại `scripts/start-tryon-dev.ps1 -Leffa` để thấy toàn bộ mẫu mới trong Try-On.
 
 ### Auth Customer trên Android và Web
 

@@ -14,16 +14,29 @@ import {
 } from 'react-native';
 import { resolveApiMediaUrl } from '../api/client';
 import { resolveLocalProductAsset } from '../assets/productAssets';
-import { colors, radius, shadows, spacing, typography } from '../theme/tokens';
+import {
+  buttonSize,
+  colors,
+  radius,
+  shadows,
+  spacing,
+  typography,
+  webFocusRing,
+  webOutlineNone,
+  webTransition,
+} from '../theme/tokens';
 import { ShimmerBlock } from './Motion';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 
-/** Tactile pill/rounded button with spring press bounce, hover lift, and built-in loading lock. */
+/** Nút bấm chuẩn hệ thống với 3 kích thước (sm/md/lg), hỗ trợ icon, focus ring và trạng thái loading. */
 export function EditorialButton({
   label,
   onPress,
   variant = 'primary',
+  size,
+  icon,
+  maxWidth,
   loading = false,
   disabled = false,
   style,
@@ -32,14 +45,20 @@ export function EditorialButton({
   label: string;
   onPress: () => void;
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  size?: 'sm' | 'md' | 'lg';
+  icon?: React.ReactNode;
+  maxWidth?: number;
   loading?: boolean;
   disabled?: boolean;
   style?: ViewStyle;
   compact?: boolean;
 }): React.ReactElement {
   const isDisabled = disabled || loading;
+  const resolvedSize = size ?? (compact ? 'sm' : 'md');
+  const sizeTokens = buttonSize[resolvedSize];
   const scale = useRef(new Animated.Value(1)).current;
   const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
 
   /** Compress slightly with spring physics on press. */
   const handlePressIn = () => {
@@ -64,20 +83,28 @@ export function EditorialButton({
 
   const containerStyle = [
     styles.btnBase,
-    compact && styles.btnCompact,
+    webOutlineNone,
+    webTransition,
+    {
+      minHeight: sizeTokens.minHeight,
+      paddingHorizontal: sizeTokens.paddingHorizontal,
+      paddingVertical: sizeTokens.paddingVertical,
+    },
+    maxWidth !== undefined ? { maxWidth, width: '100%' as const } : null,
     variant === 'primary' && styles.btnPrimary,
     variant === 'secondary' && styles.btnSecondary,
     variant === 'danger' && styles.btnDanger,
     variant === 'ghost' && styles.btnGhost,
     variant === 'primary' && !isDisabled && shadows.soft,
     hovered && !isDisabled && styles.btnHovered,
+    focused && !isDisabled && webFocusRing,
     isDisabled && styles.btnDisabled,
     style,
   ];
 
   const textStyle = [
     styles.btnText,
-    compact && styles.btnTextCompact,
+    { fontSize: sizeTokens.fontSize },
     variant === 'primary' && { color: colors.accentInk },
     variant === 'secondary' && { color: colors.ink },
     variant === 'danger' && { color: '#FFFFFF' },
@@ -92,6 +119,8 @@ export function EditorialButton({
         onPressOut={handlePressOut}
         onHoverIn={() => setHovered(true)}
         onHoverOut={() => setHovered(false)}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         disabled={isDisabled}
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -103,7 +132,12 @@ export function EditorialButton({
             color={variant === 'primary' || variant === 'danger' ? '#FFFFFF' : colors.accent}
           />
         ) : (
-          <Text style={textStyle}>{label}</Text>
+          <View style={styles.btnContent}>
+            {icon}
+            <Text style={textStyle} numberOfLines={1}>
+              {label}
+            </Text>
+          </View>
         )}
       </Pressable>
     </Animated.View>
@@ -146,6 +180,7 @@ export function GarmentArtwork({
   frameless = false,
   sharpBottom = false,
   overrideToneHex,
+  fit = 'cover',
 }: {
   uri?: string;
   altText: string;
@@ -155,8 +190,9 @@ export function GarmentArtwork({
   frameless?: boolean;
   sharpBottom?: boolean;
   overrideToneHex?: string;
+  fit?: 'cover' | 'contain';
 }): React.ReactElement {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedUri, setFailedUri] = useState<string>();
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const sizeStyle: ViewStyle = aspectRatio ? { aspectRatio } : { height };
   const cornerStyle: ViewStyle | undefined = sharpBottom
@@ -178,7 +214,7 @@ export function GarmentArtwork({
           source={localAsset}
           accessibilityLabel={altText}
           style={[styles.artImage, { height: '100%' }]}
-          resizeMode="cover"
+          resizeMode={fit}
         />
       </View>
     );
@@ -236,7 +272,7 @@ export function GarmentArtwork({
     );
   }
 
-  if (!uri || imgFailed) {
+  if (!uri || failedUri === uri) {
     return (
       <View
         style={[styles.artContainer, styles.artFallback, sizeStyle]}
@@ -261,9 +297,9 @@ export function GarmentArtwork({
             useNativeDriver: USE_NATIVE_DRIVER,
           }).start()
         }
-        onError={() => setImgFailed(true)}
+        onError={() => setFailedUri(uri)}
         style={[styles.artImage, { height: '100%' }]}
-        resizeMode="cover"
+        resizeMode={fit}
       />
     </Animated.View>
   );
@@ -370,7 +406,10 @@ export function FieldInput({
         {...rest}
         style={[
           styles.input,
+          webOutlineNone,
+          webTransition,
           focused && styles.inputFocused,
+          focused && webFocusRing,
           error ? styles.inputError : undefined,
           style,
         ]}
@@ -382,7 +421,7 @@ export function FieldInput({
 
 const styles = StyleSheet.create({
   btnBase: {
-    minHeight: 44,
+    minHeight: 42,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.sm,
     borderRadius: radius.pill,
@@ -390,6 +429,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: 'transparent',
+  },
+  btnContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xs,
   },
   btnCompact: {
     minHeight: 36,

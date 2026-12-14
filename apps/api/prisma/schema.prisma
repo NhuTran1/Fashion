@@ -106,6 +106,7 @@ model ProductImage {
   productId  BigInt  @map("product_id") @db.UnsignedBigInt
   storageKey String  @map("storage_key") @db.VarChar(255)
   altText    String? @map("alt_text") @db.VarChar(255)
+  color      String? @db.VarChar(80)
   sortOrder  Int     @default(0) @map("sort_order")
   product    Product @relation(fields: [productId], references: [id], onDelete: Restrict)
 

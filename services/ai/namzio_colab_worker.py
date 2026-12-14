@@ -237,14 +237,21 @@ def inference(pipeline, torch, person, garment, category):
     return output.getvalue(), seconds, allocated
 
 
-def run(gateway, token, backup_root):
+def run(gateway, token, backup_root, *, renderer=None, accepts_hand_landmarks=False):
     """Gửi heartbeat độc lập với GPU, xử lý tuần tự và báo khi mất kết nối."""
     url = urlsplit(gateway)
     if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("", "/"):
         raise ValueError("NAMZIO_GATEWAY_URL phải là origin HTTPS")
     if not token or len(token) < 43:
         raise ValueError("Cần TRYON_WORKER_TOKEN")
-    pipeline, torch = load_pipeline(Path(backup_root))
+    pipeline_id = str(uuid.uuid4())
+    if renderer is None:
+        pipeline, torch = load_pipeline(Path(backup_root))
+        pipeline_id = PIPELINE_ID
+
+        def renderer(person, garment, category):
+            """Chạy pipeline FASHN mặc định cho job được giao."""
+            return inference(pipeline, torch, person, garment, category)
     worker = str(uuid.uuid4())
     headers = {"Authorization": f"Bearer {token}", "X-Worker-Id": worker, "ngrok-skip-browser-warning": "1"}
     stop = threading.Event()
@@ -292,7 +299,7 @@ def run(gateway, token, backup_root):
 
     thread = threading.Thread(target=pulse, daemon=True)
     thread.start()
-    print(f"WORKER_READY | pipeline {PIPELINE_ID}", flush=True)
+    print(f"WORKER_READY | pipeline {pipeline_id}", flush=True)
     try:
         import json
         while not stop.is_set():
@@ -301,7 +308,7 @@ def run(gateway, token, backup_root):
                 print("WORKER_RECONNECTING | gateway mất phiên worker", flush=True)
                 request("POST", "/heartbeat")
                 status, raw = request("POST", "/claim")
-                print(f"WORKER_READY | pipeline {PIPELINE_ID}", flush=True)
+                print(f"WORKER_READY | pipeline {pipeline_id}", flush=True)
             if status == 204:
                 stop.wait(2)
                 continue
@@ -314,7 +321,8 @@ def run(gateway, token, backup_root):
                     raise ValueError("Unsupported garment photo type")
                 person = read_input(base, "person", lease)
                 garment = read_input(base, "garment", lease)
-                image, seconds, allocated = inference(pipeline, torch, person, garment, job["category"])
+                options = {"hand_landmarks": job.get("handLandmarks")} if accepts_hand_landmarks else {}
+                image, seconds, allocated = renderer(person, garment, job["category"], **options)
             except JobLeaseLost:
                 print(f"LEASE_EXPIRED | {job_id}", flush=True)
                 continue
@@ -323,9 +331,9 @@ def run(gateway, token, backup_root):
                 request("POST", base + "/fail", accepted=(204, 404, 409, 410), headers=lease)
                 continue
             status, _ = request("POST", base + "/complete", accepted=(204, 404, 409, 410), data=image,
-                                headers={**lease, "Content-Type": "image/png", "X-Pipeline-Id": PIPELINE_ID,
+                                headers={**lease, "Content-Type": "image/png", "X-Pipeline-Id": pipeline_id,
                                          "X-Inference-Seconds": f"{seconds:.3f}", "X-Peak-Allocated-Bytes": str(allocated)})
-            print(f"{('COMPLETED' if status == 204 else 'LEASE_EXPIRED')} | {job_id} | {job['category']} | {PIPELINE_ID} | "
+            print(f"{('COMPLETED' if status == 204 else 'LEASE_EXPIRED')} | {job_id} | {job['category']} | {pipeline_id} | "
                   f"{seconds:.2f}s | peak {allocated} bytes | {hashlib.sha256(image).hexdigest()}", flush=True)
     finally:
         stop.set()

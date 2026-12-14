@@ -1,3 +1,4 @@
+import { Feather } from '@expo/vector-icons';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -27,7 +28,18 @@ import { ProductDetailScreen } from '../screens/customer/ProductDetailScreen';
 import { AddressesScreen, ProfileScreen } from '../screens/customer/ProfileAddressesScreens';
 import { TryOnStudioScreen } from '../screens/customer/TryOnStudioScreen';
 import { useApp } from '../state/AppContext';
-import { colors, radius, shadows, spacing, typography } from '../theme/tokens';
+import {
+  breakpoints,
+  colors,
+  iconSize,
+  radius,
+  shadows,
+  spacing,
+  typography,
+  webFocusRing,
+  webOutlineNone,
+  webTransition,
+} from '../theme/tokens';
 import { MockFaultMode } from '../types/api';
 import { FadeSlideIn } from './Motion';
 import { EditorialButton } from './UiPrimitives';
@@ -64,14 +76,16 @@ export function AppShell(): React.ReactElement {
   const { width } = useWindowDimensions();
   const [showQaBar, setShowQaBar] = useState(false);
   const [headerQuery, setHeaderQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [catalogSearchTrigger, setCatalogSearchTrigger] = useState<{
     q: string;
     nonce: number;
   } | null>(null);
 
   const cartCount = cart.items.reduce((sum, item) => sum + item.quantity, 0);
-  const isWide = width >= 920;
-  const isCompactMobile = width < 768;
+  const isCompactMobile = width < breakpoints.tablet;
+  const isVeryNarrow = width < breakpoints.sm;
   const canUseCart = !user || user.role === 'CUSTOMER';
 
   // Pop animation whenever cart item count changes.
@@ -100,7 +114,14 @@ export function AppShell(): React.ReactElement {
   /** Submit header search bar into Catalog Products view. */
   const handleHeaderSearch = () => {
     setCatalogSearchTrigger({ q: headerQuery.trim(), nonce: Date.now() });
+    setMobileSearchOpen(false);
     navigate({ name: 'catalog', view: 'products' });
+  };
+
+  /** Clear header search input and reset search filter trigger. */
+  const handleClearSearch = () => {
+    setHeaderQuery('');
+    setCatalogSearchTrigger({ q: '', nonce: Date.now() });
   };
 
   const routeKey =
@@ -119,78 +140,116 @@ export function AppShell(): React.ReactElement {
         Platform.OS === 'android' ? { paddingTop: StatusBar.currentHeight ?? 0 } : null,
       ]}
     >
-      {/* Responsive Header: Compact 1-tier on mobile + Full two-tier Bean Farm header on desktop */}
+      {/* Responsive Header: Compact on mobile (<768px) + Two-tier balanced header on tablet/desktop */}
       <View style={[styles.header, shadows.soft]}>
         <View style={[styles.tierOne, isCompactMobile && styles.tierOneMobile]}>
           <Pressable
             onPress={() => {
               setHeaderQuery('');
+              setMobileSearchOpen(false);
               setCatalogSearchTrigger({ q: '', nonce: Date.now() });
               navigate({ name: 'catalog', view: 'home' });
             }}
             style={styles.brandBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Trang chủ SỞI Fashion"
           >
             <View style={[styles.brandLogoMark, isCompactMobile && styles.brandLogoMarkMobile]}>
               <View style={styles.brandLogoLeaf} />
             </View>
-            {!isCompactMobile ? (
+            {!isVeryNarrow ? (
               <View>
-                <Text style={styles.brandWordmark}>
+                <Text
+                  style={[styles.brandWordmark, isCompactMobile && styles.brandWordmarkMobile]}
+                  numberOfLines={1}
+                >
                   <Text style={{ color: colors.accent }}>SỞI </Text>
                   <Text style={{ color: colors.amber }}>Fashion</Text>
                 </Text>
-                <Text style={styles.brandTagline}>Chất lượng - Tự nhiên</Text>
+                {!isCompactMobile ? (
+                  <Text style={styles.brandTagline}>Chất lượng - Tự nhiên</Text>
+                ) : null}
               </View>
             ) : null}
           </Pressable>
 
-          {isCompactMobile ? (
-            <View style={styles.mobileInlineSearch}>
-              <Text style={styles.mobileSearchPrefix}>⌕</Text>
+          {!isCompactMobile ? (
+            <View
+              style={[
+                styles.headerSearchBox,
+                webTransition,
+                searchFocused && styles.headerSearchBoxFocused,
+                searchFocused && webFocusRing,
+              ]}
+            >
+              <Feather
+                name="search"
+                size={iconSize.sm}
+                color={searchFocused ? colors.accent : colors.muted}
+              />
               <TextInput
                 value={headerQuery}
                 onChangeText={setHeaderQuery}
                 onSubmitEditing={handleHeaderSearch}
-                placeholder="Tìm áo, quần, blazer..."
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setSearchFocused(false)}
+                onKeyPress={(e) => {
+                  if (e.nativeEvent.key === 'Escape') {
+                    setHeaderQuery('');
+                    setSearchFocused(false);
+                  }
+                }}
+                placeholder="Tìm kiếm áo sơ mi, quần denim, blazer..."
                 placeholderTextColor={colors.muted}
-                style={styles.mobileSearchField}
+                style={[styles.headerSearchInput, webOutlineNone]}
                 returnKeyType="search"
                 accessibilityLabel="Tìm kiếm sản phẩm"
               />
               {headerQuery ? (
                 <Pressable
-                  onPress={() => {
-                    setHeaderQuery('');
-                    setCatalogSearchTrigger({ q: '', nonce: Date.now() });
-                  }}
-                  style={styles.mobileSearchClear}
+                  onPress={handleClearSearch}
+                  style={styles.searchClearBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Xóa từ khóa tìm kiếm"
                 >
-                  <Text style={styles.mobileSearchClearText}>✕</Text>
+                  <Feather name="x" size={iconSize.xs} color={colors.muted} />
                 </Pressable>
               ) : null}
-            </View>
-          ) : isWide ? (
-            <View style={styles.headerSearchBox}>
-              <TextInput
-                value={headerQuery}
-                onChangeText={setHeaderQuery}
-                onSubmitEditing={handleHeaderSearch}
-                placeholder="Tìm kiếm áo sơ mi, quần denim, blazer..."
-                placeholderTextColor={colors.muted}
-                style={styles.headerSearchInput}
-                returnKeyType="search"
-              />
-              <Pressable onPress={handleHeaderSearch} style={styles.headerSearchBtn}>
-                <Text style={styles.headerSearchIcon}>Tìm</Text>
+              <Pressable
+                onPress={handleHeaderSearch}
+                style={[styles.headerSearchBtn, webTransition]}
+                accessibilityRole="button"
+                accessibilityLabel="Tìm kiếm"
+              >
+                <Text style={styles.headerSearchBtnText}>Tìm</Text>
               </Pressable>
             </View>
           ) : null}
 
-          <View style={styles.utilityRow}>
+          <View style={[styles.utilityRow, isCompactMobile && styles.utilityRowMobile]}>
+            {isCompactMobile ? (
+              <Pressable
+                onPress={() => setMobileSearchOpen((v) => !v)}
+                style={[
+                  styles.mobileIconBtn,
+                  mobileSearchOpen && styles.mobileIconBtnActive,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={mobileSearchOpen ? 'Đóng tìm kiếm' : 'Mở tìm kiếm'}
+              >
+                <Feather
+                  name={mobileSearchOpen ? 'x' : 'search'}
+                  size={iconSize.md}
+                  color={mobileSearchOpen ? colors.accent : colors.ink}
+                />
+              </Pressable>
+            ) : null}
+
             {!isCompactMobile ? (
               <>
                 {user?.role === 'CUSTOMER' ? (
                   <UtilityPill
+                    icon="package"
                     label="Đơn hàng"
                     active={route.name === 'orders' || route.name === 'order-detail'}
                     onPress={() => navigate({ name: 'orders' })}
@@ -198,6 +257,7 @@ export function AppShell(): React.ReactElement {
                 ) : null}
 
                 <UtilityPill
+                  icon="user"
                   label={user ? user.email.split('@')[0] : 'Tài khoản'}
                   active={
                     route.name === 'auth' || route.name === 'profile' || route.name === 'addresses'
@@ -207,22 +267,63 @@ export function AppShell(): React.ReactElement {
                   }
                 />
               </>
-            ) : null}
+            ) : (
+              <Pressable
+                onPress={() =>
+                  user ? navigate({ name: 'profile' }) : navigate({ name: 'auth', mode: 'login' })
+                }
+                style={[
+                  styles.mobileIconBtn,
+                  (route.name === 'auth' ||
+                    route.name === 'profile' ||
+                    route.name === 'addresses') &&
+                    styles.mobileIconBtnActive,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={user ? `Tài khoản ${user.email}` : 'Đăng nhập tài khoản'}
+              >
+                <Feather
+                  name="user"
+                  size={iconSize.md}
+                  color={
+                    route.name === 'auth' ||
+                    route.name === 'profile' ||
+                    route.name === 'addresses'
+                      ? colors.accent
+                      : colors.ink
+                  }
+                />
+              </Pressable>
+            )}
 
             {canUseCart ? (
               <Animated.View style={{ transform: [{ scale: cartScale }] }}>
                 <Pressable
                   onPress={() => navigate({ name: 'cart' })}
                   style={[
-                    styles.cartUtilityPill,
-                    isCompactMobile && styles.cartUtilityPillMobile,
+                    isCompactMobile ? styles.mobileCartBtn : styles.cartUtilityPill,
                     (route.name === 'cart' || route.name === 'checkout') &&
                       styles.utilityPillActive,
                   ]}
-                  accessibilityLabel="Giỏ hàng"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Giỏ hàng, ${cartCount} sản phẩm`}
                 >
-                  <Text style={styles.utilityText}>{isCompactMobile ? '🛍' : 'Giỏ hàng'}</Text>
-                  <View style={styles.cartCountBadge}>
+                  <Feather
+                    name="shopping-bag"
+                    size={isCompactMobile ? iconSize.md : iconSize.sm}
+                    color={
+                      route.name === 'cart' || route.name === 'checkout'
+                        ? colors.accent
+                        : colors.ink
+                    }
+                  />
+                  {!isCompactMobile ? <Text style={styles.utilityText}>Giỏ hàng</Text> : null}
+                  <View
+                    style={[
+                      styles.cartCountBadge,
+                      isCompactMobile && styles.cartCountBadgeMobile,
+                    ]}
+                  >
                     <Text style={styles.cartCountText}>{cartCount}</Text>
                   </View>
                 </Pressable>
@@ -237,6 +338,8 @@ export function AppShell(): React.ReactElement {
                   isCompactMobile && styles.qaToggleMobile,
                   nextFault !== 'NONE' && styles.qaToggleArmed,
                 ]}
+                accessibilityRole="button"
+                accessibilityLabel="Công cụ giả lập QA"
               >
                 <Text style={styles.qaToggleText}>
                   {nextFault !== 'NONE' ? 'QA!' : isCompactMobile ? 'QA' : 'QA Sim'}
@@ -246,6 +349,57 @@ export function AppShell(): React.ReactElement {
           </View>
         </View>
 
+        {/* Expandable Mobile Search Bar */}
+        {isCompactMobile && mobileSearchOpen ? (
+          <View style={styles.mobileSearchDrawer}>
+            <View
+              style={[
+                styles.mobileInlineSearch,
+                searchFocused && styles.headerSearchBoxFocused,
+                searchFocused && webFocusRing,
+              ]}
+            >
+              <Feather name="search" size={iconSize.sm} color={colors.muted} />
+              <TextInput
+                value={headerQuery}
+                onChangeText={setHeaderQuery}
+                onSubmitEditing={handleHeaderSearch}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setSearchFocused(false)}
+                onKeyPress={(e) => {
+                  if (e.nativeEvent.key === 'Escape') {
+                    setMobileSearchOpen(false);
+                  }
+                }}
+                placeholder="Tìm áo, quần, blazer..."
+                placeholderTextColor={colors.muted}
+                style={[styles.mobileSearchField, webOutlineNone]}
+                returnKeyType="search"
+                autoFocus
+                accessibilityLabel="Ô tìm kiếm sản phẩm"
+              />
+              {headerQuery ? (
+                <Pressable
+                  onPress={handleClearSearch}
+                  style={styles.mobileSearchClear}
+                  accessibilityRole="button"
+                  accessibilityLabel="Xóa từ khóa"
+                >
+                  <Feather name="x" size={iconSize.xs} color={colors.ink} />
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={handleHeaderSearch}
+                style={styles.headerSearchBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Thực hiện tìm kiếm"
+              >
+                <Text style={styles.headerSearchBtnText}>Tìm</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
         {/* Tier 2 Desktop/Tablet Bar: Amber Category Pill + Nav Pills + Coral Quick-Buy CTA */}
         {!isCompactMobile ? (
           <View style={styles.tierTwo}>
@@ -253,8 +407,10 @@ export function AppShell(): React.ReactElement {
               onPress={() => navigate({ name: 'catalog', view: 'products' })}
               style={styles.amberCategoryBtn}
               accessibilityRole="button"
+              accessibilityLabel="Danh mục sản phẩm"
             >
-              <Text style={styles.amberCategoryText}>☰ Danh mục sản phẩm</Text>
+              <Feather name="menu" size={iconSize.sm} color={colors.amberInk} />
+              <Text style={styles.amberCategoryText}>Danh mục sản phẩm</Text>
             </Pressable>
 
             <View style={styles.navActions}>
@@ -347,23 +503,46 @@ export function AppShell(): React.ReactElement {
         ) : null}
       </View>
 
-      {/* Floating pill toast notification */}
+      {/* Floating overlay toast notification (không gây layout shift, không che header) */}
       {toast ? (
-        <FadeSlideIn key={toast.id} distance={10} duration={240} style={styles.toastWrap}>
-          <View
-            style={[
-              styles.toast,
-              shadows.lifted,
-              toast.tone === 'error' && styles.toastError,
-              toast.tone === 'success' && styles.toastSuccess,
-            ]}
-          >
-            <Text style={styles.toastText}>{toast.message}</Text>
-            <Pressable onPress={clearToast} style={styles.toastDismissBtn}>
-              <Text style={styles.toastDismiss}>Đóng</Text>
-            </Pressable>
-          </View>
-        </FadeSlideIn>
+        <View
+          pointerEvents="box-none"
+          style={[styles.toastWrap, isCompactMobile && styles.toastWrapMobile]}
+          accessibilityLiveRegion="polite"
+          {...(Platform.OS === 'web' ? ({ 'aria-live': 'polite', role: 'status' } as object) : {})}
+        >
+          <FadeSlideIn key={toast.id} distance={8} duration={200}>
+            <View
+              style={[
+                styles.toast,
+                shadows.lifted,
+                toast.tone === 'error' && styles.toastError,
+                toast.tone === 'success' && styles.toastSuccess,
+              ]}
+            >
+              <Feather
+                name={
+                  toast.tone === 'error'
+                    ? 'alert-circle'
+                    : toast.tone === 'success'
+                      ? 'check-circle'
+                      : 'info'
+                }
+                size={iconSize.md}
+                color="#FFFFFF"
+              />
+              <Text style={styles.toastText}>{toast.message}</Text>
+              <Pressable
+                onPress={clearToast}
+                style={styles.toastDismissBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Đóng thông báo"
+              >
+                <Feather name="x" size={iconSize.sm} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          </FadeSlideIn>
+        </View>
       ) : null}
 
       {/* Active route renderer */}
@@ -383,6 +562,7 @@ export function AppShell(): React.ReactElement {
         {route.name === 'tryon' ? (
           <TryOnStudioScreen
             initialProductId={route.productId}
+            initialVariantId={route.variantId}
             initialColor={route.initialColor}
           />
         ) : null}
@@ -406,13 +586,13 @@ export function AppShell(): React.ReactElement {
       {isCompactMobile ? (
         <View style={[styles.mobileTabBar, shadows.card]}>
           <MobileBottomTab
-            glyph="⌂"
+            icon="home"
             label="Trang chủ"
             active={route.name === 'catalog' && (route.view ?? 'home') === 'home'}
             onPress={() => navigate({ name: 'catalog', view: 'home' })}
           />
           <MobileBottomTab
-            glyph="▤"
+            icon="grid"
             label="Sản phẩm"
             active={
               (route.name === 'catalog' && route.view === 'products') || route.name === 'product'
@@ -420,27 +600,27 @@ export function AppShell(): React.ReactElement {
             onPress={() => navigate({ name: 'catalog', view: 'products' })}
           />
           <MobileBottomTab
-            glyph="☰"
-            label={!user || user.role === 'CUSTOMER' ? 'Đơn hàng' : 'Địa chỉ'}
+            icon="sparkles"
+            label="Thử đồ"
+            active={route.name === 'tryon' || route.name === 'live-tryon'}
+            onPress={() => navigate({ name: 'tryon' })}
+          />
+          <MobileBottomTab
+            icon="package"
+            label={!user || user.role === 'CUSTOMER' ? 'Đơn hàng' : 'Quản trị'}
             active={
               route.name === 'orders' ||
               route.name === 'order-detail' ||
-              route.name === 'addresses'
+              route.name === 'admin'
             }
             onPress={() =>
-              user
-                ? navigate({ name: user.role === 'CUSTOMER' ? 'orders' : 'admin', tab: 'orders' })
+              user && user.role !== 'CUSTOMER'
+                ? navigate({ name: 'admin', tab: 'orders' })
                 : navigate({ name: 'orders' })
             }
           />
           <MobileBottomTab
-            glyph="⚙"
-            label="Quản trị"
-            active={route.name === 'admin'}
-            onPress={() => navigate({ name: 'admin', tab: 'orders' })}
-          />
-          <MobileBottomTab
-            glyph="☺"
+            icon="user"
             label={user ? 'Hồ sơ' : 'Tài khoản'}
             active={
               route.name === 'auth' || route.name === 'profile' || route.name === 'addresses'
@@ -455,18 +635,21 @@ export function AppShell(): React.ReactElement {
   );
 }
 
+type FeatherIconName = React.ComponentProps<typeof Feather>['name'];
+
 /** Compact bottom navigation tab for mobile viewports with subtle active emerald tint. */
 function MobileBottomTab({
-  glyph,
+  icon,
   label,
   active,
   onPress,
 }: {
-  glyph: string;
+  icon: FeatherIconName | 'sparkles';
   label: string;
   active: boolean;
   onPress: () => void;
 }): React.ReactElement {
+  const resolvedIcon: FeatherIconName = icon === 'sparkles' ? 'camera' : icon;
   return (
     <Pressable
       onPress={onPress}
@@ -474,7 +657,11 @@ function MobileBottomTab({
       accessibilityRole="tab"
       accessibilityLabel={label}
     >
-      <Text style={[styles.mobileTabGlyph, active && styles.mobileTabTextActive]}>{glyph}</Text>
+      <Feather
+        name={resolvedIcon}
+        size={iconSize.md}
+        color={active ? colors.accent : colors.muted}
+      />
       <Text
         style={[styles.mobileTabLabel, active && styles.mobileTabTextActive]}
         numberOfLines={1}
@@ -487,17 +674,29 @@ function MobileBottomTab({
 
 /** Outlined utility pill button in header tier 1. */
 function UtilityPill({
+  icon,
   label,
   active,
   onPress,
 }: {
+  icon?: FeatherIconName;
   label: string;
   active: boolean;
   onPress: () => void;
 }): React.ReactElement {
   return (
-    <Pressable onPress={onPress} style={[styles.utilityPill, active && styles.utilityPillActive]}>
-      <Text style={[styles.utilityText, active && { color: colors.accent }]}>{label}</Text>
+    <Pressable
+      onPress={onPress}
+      style={[styles.utilityPill, webTransition, active && styles.utilityPillActive]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      {icon ? (
+        <Feather name={icon} size={iconSize.xs} color={active ? colors.accent : colors.ink} />
+      ) : null}
+      <Text style={[styles.utilityText, active && { color: colors.accent }]} numberOfLines={1}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -539,16 +738,18 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceGlass,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
-    zIndex: 20,
+    flexShrink: 0,
+    zIndex: 30,
     ...(Platform.OS === 'web'
       ? ({ backdropFilter: 'blur(16px)', position: 'sticky', top: 0 } as unknown as ViewStyle)
       : {}),
   },
   tierOne: {
     width: '100%',
+    maxWidth: 1366,
+    alignSelf: 'center',
     paddingHorizontal: spacing.xl,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.sm,
+    paddingVertical: spacing.sm,
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
@@ -557,15 +758,16 @@ const styles = StyleSheet.create({
   },
   tierOneMobile: {
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingVertical: 6,
     flexWrap: 'nowrap',
-    gap: spacing.sm,
+    gap: spacing.xs,
   },
   brandBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     flexShrink: 1,
+    minHeight: 40,
   },
   brandLogoMark: {
     width: 34,
@@ -578,8 +780,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   brandLogoMarkMobile: {
-    width: 28,
-    height: 28,
+    width: 30,
+    height: 30,
     borderRadius: 8,
     borderWidth: 2.5,
   },
@@ -599,90 +801,134 @@ const styles = StyleSheet.create({
   brandWordmarkMobile: {
     fontSize: 17,
   },
+  mobileSearchDrawer: {
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.sm,
+    paddingTop: 2,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   mobileInlineSearch: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F2F4F2',
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
-    height: 36,
-    gap: 6,
-  },
-  mobileSearchPrefix: {
-    fontSize: 13,
-    color: colors.muted,
-    fontWeight: '700',
-  },
-  mobileSearchField: {
-    flex: 1,
-    fontFamily: typography.sans,
-    fontSize: 13,
-    color: colors.ink,
-    paddingVertical: 0,
-  },
-  mobileSearchClear: {
-    width: 20,
-    height: 20,
-    borderRadius: 99,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#E1E5E2',
-  },
-  mobileSearchClearText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.ink,
-  },
-  cartUtilityPillMobile: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 5,
-    gap: 5,
-    borderColor: '#E5E8E5',
-    backgroundColor: '#F8FAF8',
-  },
-  qaToggleMobile: {
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderColor: '#E5E8E5',
-  },
-  brandTagline: {
-    fontFamily: typography.sans,
-    fontSize: 11,
-    color: colors.ink,
-    fontWeight: '600',
-  },
-  headerSearchBox: {
-    flex: 1,
-    maxWidth: 480,
-    minWidth: 240,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.surfaceSoft,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.pill,
-    paddingLeft: spacing.lg,
+    paddingLeft: spacing.md,
+    paddingRight: 4,
+    height: 40,
+    gap: spacing.xs,
+  },
+  mobileSearchField: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: typography.sans,
+    fontSize: 14,
+    color: colors.ink,
+    paddingVertical: 0,
+  },
+  mobileSearchClear: {
+    width: 28,
+    height: 28,
+    borderRadius: 99,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceAlt,
+  },
+  mobileIconBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  mobileIconBtnActive: {
+    borderColor: colors.accent,
+    backgroundColor: colors.accentSoft,
+  },
+  mobileCartBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.pill,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  cartCountBadgeMobile: {
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+  },
+  qaToggleMobile: {
+    minHeight: 36,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    justifyContent: 'center',
+    borderColor: colors.border,
+  },
+  brandTagline: {
+    fontFamily: typography.sans,
+    fontSize: 11,
+    color: colors.muted,
+    fontWeight: '600',
+  },
+  headerSearchBox: {
+    flex: 1,
+    maxWidth: 480,
+    minWidth: 180,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surfaceSoft,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.pill,
+    paddingLeft: spacing.md,
     paddingRight: 4,
     height: 40,
   },
+  headerSearchBoxFocused: {
+    borderColor: colors.accent,
+    backgroundColor: colors.surface,
+  },
   headerSearchInput: {
     flex: 1,
+    minWidth: 0,
     fontFamily: typography.sans,
     fontSize: 13,
     color: colors.ink,
+    paddingVertical: 0,
+  },
+  searchClearBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 99,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceAlt,
   },
   headerSearchBtn: {
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
     borderRadius: radius.pill,
-    backgroundColor: colors.accentSoft,
+    backgroundColor: colors.accent,
   },
-  headerSearchIcon: {
+  headerSearchBtnText: {
     fontFamily: typography.sans,
     fontSize: 12,
     fontWeight: '700',
-    color: colors.accent,
+    color: '#FFFFFF',
   },
   utilityRow: {
     flexDirection: 'row',
@@ -690,7 +936,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.xs,
   },
+  utilityRowMobile: {
+    flexWrap: 'nowrap',
+    gap: 6,
+  },
   utilityPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: spacing.md,
     paddingVertical: 7,
     borderRadius: radius.pill,
@@ -736,8 +989,10 @@ const styles = StyleSheet.create({
   },
   tierTwo: {
     width: '100%',
+    maxWidth: 1366,
+    alignSelf: 'center',
     paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.sm,
+    paddingVertical: 6,
     borderTopWidth: 1,
     borderTopColor: colors.border,
     flexDirection: 'row',
@@ -747,9 +1002,12 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   amberCategoryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
     backgroundColor: colors.amber,
     paddingHorizontal: spacing.lg,
-    paddingVertical: 8,
+    paddingVertical: 7,
     borderRadius: radius.pill,
   },
   amberCategoryText: {
@@ -852,9 +1110,19 @@ const styles = StyleSheet.create({
   qaChipText: { fontFamily: typography.sans, fontSize: 12, color: colors.ink },
   qaChipTextActive: { color: colors.warning, fontWeight: '700' },
   toastWrap: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
-    width: '100%',
+    position: Platform.OS === 'web' ? ('fixed' as unknown as 'absolute') : 'absolute',
+    top: Platform.OS === 'web' ? 108 : 88,
+    right: spacing.xl,
+    maxWidth: 420,
+    width: '90%',
+    zIndex: 100,
+  },
+  toastWrapMobile: {
+    top: 62,
+    left: spacing.md,
+    right: spacing.md,
+    maxWidth: undefined,
+    width: undefined,
   },
   toast: {
     backgroundColor: colors.ink,
@@ -864,25 +1132,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   toastError: { backgroundColor: colors.danger },
   toastSuccess: { backgroundColor: colors.success },
-  toastText: { fontFamily: typography.sans, fontSize: 13, color: '#FFFFFF', flex: 1 },
+  toastText: { fontFamily: typography.sans, fontSize: 13, lineHeight: 18, color: '#FFFFFF', flex: 1 },
   toastDismissBtn: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
+    width: 28,
+    height: 28,
     borderRadius: radius.pill,
-    backgroundColor: 'rgba(255,255,255,0.16)',
-  },
-  toastDismiss: {
-    fontFamily: typography.sans,
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.18)',
   },
   body: {
     flex: 1,
+    minHeight: 0,
   },
   mobileTabBar: {
     flexDirection: 'row',

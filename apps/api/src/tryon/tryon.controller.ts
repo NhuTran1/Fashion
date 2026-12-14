@@ -49,7 +49,8 @@ export class TryOnController {
         fileSize: MAX_PRODUCT_IMAGE_BYTES + 1,
         files: 1,
         fields: 2,
-        parts: 3,
+        fieldSize: 2048,
+        parts: 4,
       },
     }),
   )
@@ -57,11 +58,12 @@ export class TryOnController {
     @Req() request: IncomingMessage,
     @UploadedFile() file: UploadedProductImage | undefined,
     @Body('consent') consent: unknown,
+    @Body('handLandmarks') handLandmarks: unknown,
   ) {
     const { token, channel } = requireSessionCredentials(request, 'write');
     const session = await this.auth.requireActiveSession(token, channel);
     if (!file || !Buffer.isBuffer(file.buffer)) throw new BadRequestException();
-    return this.tryOn.storeTempPhoto(session.userId, file, consent, 'person');
+    return this.tryOn.storeTempPhoto(session.userId, file, consent, 'person', handLandmarks);
   }
 
   /** Tải ảnh bối cảnh tham chiếu tùy chọn (studio, phòng, gương...) theo chủ sở hữu. */

@@ -1046,7 +1046,9 @@ export const fashionApi = {
   },
 
   /** Upload reference character photo with explicit consent (`POST /tryon/persons`). */
-  async uploadTryOnPerson(file: UploadFileInput, consentAccepted: boolean): Promise<TryOnTempUpload> {
+  async uploadTryOnPerson(
+    file: UploadFileInput, consentAccepted: boolean, handLandmarks?: [number, number][][],
+  ): Promise<TryOnTempUpload> {
     if (USE_MOCK) {
       throw new ApiClientError(503, {
         code: 'TRYON_DISABLED',
@@ -1056,6 +1058,9 @@ export const fashionApi = {
     }
     const formData = new FormData();
     formData.append('consent', String(consentAccepted));
+    if (consentAccepted && handLandmarks?.length) {
+      formData.append('handLandmarks', JSON.stringify(handLandmarks));
+    }
     if (file.blob) {
       formData.append('file', file.blob, file.fileName);
     } else if (file.uri) {

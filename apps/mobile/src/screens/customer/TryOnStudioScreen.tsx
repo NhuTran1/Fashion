@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { fashionApi } from '../../api/client';
+import { TryOnProgress, useTryOnProgress } from '../../components/TryOnProgress';
 import { EditorialButton, GarmentArtwork, StatusBadge } from '../../components/UiPrimitives';
 import { useApp } from '../../state/AppContext';
 import { colors, radius, resolveColorSwatch, shadows, spacing, typography } from '../../theme/tokens';
@@ -25,6 +26,7 @@ import {
   UploadFileInput,
   Variant,
 } from '../../types/api';
+import { catalogImageIndex, resolveCatalogVariant } from '../../utils/catalogSelection';
 import { formatVnd } from '../../utils/format';
 
 interface SelectedPhoto {
@@ -38,6 +40,7 @@ function inferGarmentType(name: string): TryOnGarmentType {
   if (lower.includes('áo dài') || lower.includes('đầm') || lower.includes('nguyên bộ')) {
     return 'full_body';
   }
+  if (lower.startsWith('áo ')) return 'upper_body';
   if (lower.includes('quần') || lower.includes('denim') || lower.includes('jean')) {
     return 'lower_body';
   }
@@ -53,9 +56,11 @@ function inferGarmentType(name: string): TryOnGarmentType {
  */
 export function TryOnStudioScreen({
   initialProductId,
+  initialVariantId,
   initialColor,
 }: {
   initialProductId?: EntityId;
+  initialVariantId?: EntityId;
   initialColor?: string;
 }): React.ReactElement {
   const { user, goBack, navigate, refreshCart, handleApiError, showToast } = useApp();
@@ -90,6 +95,11 @@ export function TryOnStudioScreen({
   const [activeVariantIdx, setActiveVariantIdx] = useState(0);
   const [compareMode, setCompareMode] = useState<'after' | 'before'>('after');
   const [errorText, setErrorText] = useState<string | null>(null);
+  const progress = useTryOnProgress(`studio-${config?.provider ?? 'default'}`, 70.5);
+  const [sourceFrame, setSourceFrame] = useState<{ uri: string; ratio: number } | null>(null);
+  const preserveSourceFrame = config?.provider === 'fashn-colab-dev';
+  const sourceRatio = sourceFrame?.uri === personPhoto?.previewUri ? sourceFrame?.ratio : undefined;
+  const resultRatio = (preserveSourceFrame && sourceRatio) || (aspectRatio === '9:16' ? 9 / 16 : 3 / 4);
 
   const palette = darkMode
     ? {
@@ -129,18 +139,22 @@ export function TryOnStudioScreen({
       .then((cfg) => setConfig(cfg))
       .catch(() => setConfig(null));
     void fashionApi
-      .listProducts({ page: 1, pageSize: 20 })
-      .then((res) => {
-        setProducts(res.items);
-        const chosen =
-          res.items.find((p) => p.id === initialProductId) ?? res.items[0];
+      .listProducts({ page: 1, pageSize: 50 })
+      .then(async (res) => {
+        let items = res.items;
+        let chosen = items.find((product) => product.id === initialProductId);
+        if (!chosen && initialProductId) {
+          chosen = await fashionApi.getProduct(initialProductId).catch(() => undefined);
+          if (chosen) items = [chosen, ...items];
+        }
+        setProducts(items);
+        chosen ??= items[0];
         if (chosen) {
           setSelectedProductId(chosen.id);
           setGarmentType(inferGarmentType(chosen.name));
           const firstVar =
-            (initialColor
-              ? chosen.variants.find((v) => v.color === initialColor && v.stockQuantity > 0)
-              : undefined) ??
+            chosen.variants.find((v) => v.id === initialVariantId) ??
+            (initialColor ? resolveCatalogVariant(chosen.variants, 'color', initialColor, '') : undefined) ??
             chosen.variants.find((v) => v.stockQuantity > 0) ??
             chosen.variants[0];
           if (firstVar) {
@@ -150,7 +164,7 @@ export function TryOnStudioScreen({
         }
       })
       .catch(() => undefined);
-  }, [initialColor, initialProductId]);
+  }, [initialColor, initialProductId, initialVariantId]);
 
   const activeProduct = useMemo(
     () => products.find((p) => p.id === selectedProductId) ?? products[0],
@@ -159,23 +173,25 @@ export function TryOnStudioScreen({
 
   const activeVariant: Variant | undefined = useMemo(() => {
     if (!activeProduct) return undefined;
-    return (
-      activeProduct.variants.find(
-        (v) => v.size === selectedSize && v.color === selectedColor,
-      ) ??
-      activeProduct.variants.find((v) => v.color === selectedColor) ??
-      activeProduct.variants[0]
-    );
+    return activeProduct.variants.find((v) => v.size === selectedSize && v.color === selectedColor);
   }, [activeProduct, selectedColor, selectedSize]);
 
   const matchedGarmentImg = useMemo(() => {
     if (!activeProduct) return undefined;
-    return (
-      activeProduct.images.find((img) =>
-        img.altText.toLowerCase().includes(selectedColor.toLowerCase()),
-      ) ?? activeProduct.images[0]
-    );
-  }, [activeProduct, selectedColor]);
+    const asset = config?.flatLayVariants?.find((entry) => entry.productId === activeProduct.id
+      && entry.variantId === activeVariant?.id);
+    return activeProduct.images.find((img) => img.id === asset?.imageId)
+      ?? activeProduct.images[catalogImageIndex(activeProduct.images, selectedColor)];
+  }, [activeProduct, activeVariant?.id, config, selectedColor]);
+
+  /** Đồng bộ cặp màu–size dùng để gửi job Try-On và thêm SKU vào giỏ. */
+  function selectGarmentOption(key: 'size' | 'color', value: string) {
+    const variant = resolveCatalogVariant(activeProduct?.variants ?? [], key, value,
+      key === 'size' ? selectedColor : selectedSize);
+    if (!variant) return;
+    setSelectedColor(variant.color);
+    setSelectedSize(variant.size);
+  }
 
   const handleSelectProduct = (prod: Product) => {
     setSelectedProductId(prod.id);
@@ -224,7 +240,7 @@ export function TryOnStudioScreen({
 
     const picked = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
-      allowsEditing: true,
+      allowsEditing: target !== 'person' || !preserveSourceFrame,
       aspect: aspectRatio === '9:16' ? [9, 16] : [3, 4],
       quality: 0.9,
     });
@@ -278,7 +294,7 @@ export function TryOnStudioScreen({
     }
     const picked = await ImagePicker.launchCameraAsync({
       mediaTypes: ['images'],
-      allowsEditing: true,
+      allowsEditing: !preserveSourceFrame,
       aspect: aspectRatio === '9:16' ? [9, 16] : [3, 4],
       quality: 0.9,
     });
@@ -342,6 +358,8 @@ export function TryOnStudioScreen({
     }
 
     setSubmitting(true);
+    progress.start();
+    setJob(null);
     setResultUris([]);
     try {
       const personUp = await fashionApi.uploadTryOnPerson(personPhoto.uploadFile, true);
@@ -379,11 +397,13 @@ export function TryOnStudioScreen({
         setCompareMode('after');
         showToast('success', `AI Studio đã tạo ${loaded.length} ảnh thử đồ sắc nét.`);
       } else {
+        progress.finish('failed');
         setErrorText(
           current.errorMessage || 'Không thể hoàn tất thử đồ AI lúc này.',
         );
       }
     } catch (err) {
+      progress.finish('failed');
       setErrorText(handleApiError(err, 'Không thể kết nối dịch vụ AI Studio.'));
     } finally {
       setSubmitting(false);
@@ -541,7 +561,8 @@ export function TryOnStudioScreen({
               ]}
             >
               <Text style={[styles.cardBadge, { color: palette.accent }]}>Ô 1 · Nhân vật mẫu *</Text>
-              <View style={[styles.previewBox, { borderColor: palette.border }]}>
+              <View style={[styles.previewBox, { borderColor: palette.border },
+                preserveSourceFrame && sourceRatio ? { height: undefined, aspectRatio: sourceRatio } : null]}>
                 {cameraActive && Platform.OS === 'web' ? (
                   <View style={styles.camWrap}>
                     {React.createElement('video', {
@@ -565,6 +586,11 @@ export function TryOnStudioScreen({
                     source={{ uri: personPhoto.previewUri }}
                     style={styles.fullImg}
                     resizeMode="contain"
+                    onLoad={({ nativeEvent: { source } }) => {
+                      if (source.width > 0 && source.height > 0) {
+                        setSourceFrame({ uri: personPhoto.previewUri, ratio: source.width / source.height });
+                      }
+                    }}
                   />
                 ) : (
                   <Text style={[styles.dropHint, { color: palette.muted }]}>
@@ -644,6 +670,7 @@ export function TryOnStudioScreen({
                 {activeProduct ? (
                   <GarmentArtwork
                     uri={matchedGarmentImg?.url}
+                    fit="contain"
                     altText={activeProduct.name}
                     height={176}
                     overrideToneHex={
@@ -730,7 +757,7 @@ export function TryOnStudioScreen({
                   return (
                     <Pressable
                       key={clr}
-                      onPress={() => setSelectedColor(clr)}
+                      onPress={() => selectGarmentOption('color', clr)}
                       style={[
                         styles.pillChip,
                         {
@@ -867,19 +894,21 @@ export function TryOnStudioScreen({
             ) : null}
           </View>
 
-          {resultUris.length > 0 ? (
+          {resultUris.length > 0 || progress.run ? (
             <>
+            <View style={{ overflow: 'hidden', borderRadius: radius.md, width: '100%',
+              maxWidth: preserveSourceFrame ? 460 * resultRatio : undefined, alignSelf: 'center' }}>
               <View
                 style={[
                   styles.mainResultStage,
                   {
                     backgroundColor: palette.surfaceSoft,
                     borderColor: palette.border,
-                    aspectRatio: aspectRatio === '9:16' ? 9 / 16 : 3 / 4,
+                    aspectRatio: resultRatio,
                   },
                 ]}
               >
-                <Image
+                {resultUris.length > 0 ? <Image
                   source={{
                     uri:
                       compareMode === 'before' && personPhoto
@@ -888,8 +917,13 @@ export function TryOnStudioScreen({
                   }}
                   style={styles.fullImg}
                   resizeMode="contain"
-                />
+                  onLoad={() => progress.finish('completed')}
+                  onError={() => progress.finish('failed')}
+                /> : null}
               </View>
+              {progress.run ? <TryOnProgress key={progress.run.started} run={progress.run} /> : null}
+            </View>
+            {resultUris.length > 0 ? <>
 
               {/* 2 Generated Variants Selector */}
               <View style={styles.variantsGrid}>
@@ -941,6 +975,7 @@ export function TryOnStudioScreen({
                   style={{ flex: 1 }}
                 />
               </View>
+            </> : null}
             </>
           ) : (
             <View
@@ -968,7 +1003,7 @@ export function TryOnStudioScreen({
                     {sizeList.map((sz) => (
                       <Pressable
                         key={sz}
-                        onPress={() => setSelectedSize(sz)}
+                        onPress={() => selectGarmentOption('size', sz)}
                         style={[
                           styles.pillChip,
                           {

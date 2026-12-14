@@ -34,7 +34,7 @@ function readAssets(): Asset[] {
   const data: unknown = JSON.parse(readFileSync(path, 'utf8'));
   if (!Array.isArray(data)) throw new Error('TRYON_FASHN_ASSETS phải là một mảng JSON.');
   const ids = new Set<string>();
-  return data.map((item: Partial<Asset> | null) => {
+  const assets = data.map((item: Partial<Asset> | null) => {
     if (!item || typeof item.productId !== 'string' || !/^\d+$/.test(item.productId) ||
         typeof item.variantId !== 'string' || !/^\d+$/.test(item.variantId) || ids.has(item.variantId) ||
         typeof item.imageId !== 'string' || !/^\d+$/.test(item.imageId) ||
@@ -44,6 +44,9 @@ function readAssets(): Asset[] {
     return { productId: item.productId, variantId: item.variantId, imageId: item.imageId,
       categorySlug: item.categorySlug, category: item.category };
   });
+  return process.env.TRYON_FASHN_TOPS_ONLY === 'true'
+    ? assets.filter((asset) => asset.category === 'tops')
+    : assets;
 }
 
 /** Gateway pull cục bộ, chỉ worker được cấp quyền mới có thể đọc ảnh của lease hiện hành. */
@@ -183,6 +186,7 @@ export class FashnColabProvider implements TryOnProvider, OnModuleInit, OnModule
         job.input.onProcessing?.();
       }
       this.send(res, 200, { jobId: job.id, lease: job.lease,
+        ...(job.input.personImage.handLandmarks ? { handLandmarks: job.input.personImage.handLandmarks } : {}),
         category: job.input.config.garmentType === 'lower_body' ? 'bottoms' : 'tops', photoType: 'flat-lay' });
       return;
     }

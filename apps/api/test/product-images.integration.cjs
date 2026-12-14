@@ -282,6 +282,7 @@ test('validates image metadata, safeguards unpublished previews and unpublishes 
       json: {
         storageKey: storedKey,
         altText: 'Ảnh trước xuất bản',
+        color: 'Xám Đá',
         sortOrder: 2,
       },
     }),
@@ -291,16 +292,27 @@ test('validates image metadata, safeguards unpublished previews and unpublishes 
     await request(path + '/' + linked.id, {
       method: 'PATCH',
       headers: admin.write,
-      json: { sortOrder: 1 },
+      json: { sortOrder: 1, color: 'Đen' },
     }),
     200,
   );
   assert.equal(updated.sortOrder, 1);
+  assert.equal(linked.color, 'Xám Đá');
+  assert.equal(updated.color, 'Đen');
   const rows = await expectStatus(
     await request(path, { headers: admin.read }),
     200,
   );
   assert.deepEqual(rows, [updated]);
+  const cleared = await expectStatus(
+    await request(path + '/' + linked.id, {
+      method: 'PATCH',
+      headers: admin.write,
+      json: { color: null },
+    }),
+    200,
+  );
+  assert.equal(cleared.color, undefined);
   await expectStatus(
     await request(publicUrl(hiddenProductId, linked.id)),
     404,

@@ -61,7 +61,7 @@
 
 - [x] **M4-01** — Categories/product/variant/image schema. **Done khi:** FK, SKU uniqueness, DECIMAL validated. Đã nghiệm thu ngày 2026-11-24.
 - [x] **M4-02** — Public product list filter/sort/paginate. **Done khi:** API tests active-only. Đã nghiệm thu ngày 2026-11-24.
-- [ ] **M4-03** — Product detail select size/color stock. **Done khi:** UI selects correct variant. **Trạng thái:** WAITING_FRONTEND, API chi tiết PASS, chờ bằng chứng chọn đúng biến thể từ M4-07.
+- [ ] **M4-03** — Product detail select size/color stock. **Done khi:** UI selects correct variant. **Trạng thái:** WAITING_FRONTEND, API chi tiết và Chrome thực tế PASS cho chọn SKU, đổi ảnh theo màu và khóa mua khi hết hàng. Chờ kiểm tra Android và nghiệm thu.
 - [x] **M4-04** — Admin category/product/variant CRUD. **Done khi:** RBAC and validation tests. Đã nghiệm thu ngày 2026-11-24.
 - [x] **M4-05** — Admin inventory adjust API + movement audit. **Done khi:** Stock delta/reason recorded. Đã nghiệm thu ngày 2026-11-24.
 - [x] **M4-06** — Product images adapter + uploads validation. **Done khi:** Mime/size/filename restrictions. Đã nghiệm thu ngày 2026-11-24.

@@ -1,3 +1,4 @@
+import { Feather } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
@@ -13,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { fashionApi } from '../../api/client';
+import { Footer } from '../../components/Footer';
 import {
   FadeSlideIn,
   FloatingAmbient,
@@ -25,6 +27,7 @@ import { VoucherStrip } from '../../components/VoucherStrip';
 import { useApp } from '../../state/AppContext';
 import {
   colors,
+  iconSize,
   radius,
   resolveColorSwatch,
   shadows,
@@ -33,6 +36,7 @@ import {
 } from '../../theme/tokens';
 import { ApiClientError, Category, EntityId, Product, ProductSort } from '../../types/api';
 import { formatVnd, getLowestActivePrice, getTotalActiveStock } from '../../utils/format';
+import { catalogImageIndex } from '../../utils/catalogSelection';
 
 const SIZES = ['S', 'M', 'L', 'XL'];
 const COLORS = ['Trắng', 'Đen', 'Xanh Indigo', 'Xám Đá', 'Be', 'Xanh Rêu', 'Nâu'];
@@ -192,13 +196,9 @@ export function CatalogScreen({
 
   /** Add first in-stock variant matching optional preferredColor directly to Customer cart. */
   const handleQuickAddToCart = async (product: Product, preferredColor?: string) => {
-    const colorMatch = preferredColor
-      ? product.variants.find(
-          (v) => v.status === 'ACTIVE' && v.color === preferredColor && v.stockQuantity > 0,
-        )
-      : undefined;
-    const firstAvailable =
-      colorMatch ?? product.variants.find((v) => v.status === 'ACTIVE' && v.stockQuantity > 0);
+    const firstAvailable = product.variants.find(
+      (v) => v.status === 'ACTIVE' && (!preferredColor || v.color === preferredColor) && v.stockQuantity > 0,
+    );
     if (!firstAvailable) {
       navigate({ name: 'product', productId: product.id, initialColor: preferredColor });
       return;
@@ -408,14 +408,29 @@ export function CatalogScreen({
             ))}
           </View>
 
-          {activeFilterCount > 0 ? (
-            <EditorialButton
-              label="Xóa tất cả bộ lọc"
-              variant="secondary"
-              compact
-              onPress={clearFilters}
-              style={{ marginTop: spacing.xs }}
-            />
+          {activeFilterCount > 0 || !isDesktop ? (
+            <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs }}>
+              {activeFilterCount > 0 ? (
+                <View style={{ flex: 1 }}>
+                  <EditorialButton
+                    label="Xóa lọc"
+                    variant="secondary"
+                    size="sm"
+                    onPress={clearFilters}
+                  />
+                </View>
+              ) : null}
+              {!isDesktop ? (
+                <View style={{ flex: 1 }}>
+                  <EditorialButton
+                    label="Áp dụng"
+                    variant="primary"
+                    size="sm"
+                    onPress={() => setSidebarOpen(false)}
+                  />
+                </View>
+              ) : null}
+            </View>
           ) : null}
         </View>
       </View>
@@ -541,7 +556,7 @@ export function CatalogScreen({
                       <GarmentArtwork
                         uri="garment://%231E3A5F/coat/S%E1%BB%9EI%20Lookbook"
                         altText="Bộ sưu tập Sợi Fashion"
-                        height={215}
+                        height={185}
                       />
                     </View>
                   </FloatingAmbient>
@@ -914,6 +929,8 @@ export function CatalogScreen({
             ) : null}
           </>
         )}
+
+        <Footer />
       </ScrollView>
 
       {/* Full-height Docked Right Sidebar on Desktop — flush with header */}
@@ -1029,7 +1046,6 @@ function ProductPortraitCard({
   onQuickAdd: (selectedColor?: string) => void;
 }): React.ReactElement {
   const uniqueColors = Array.from(new Set(product.variants.map((v) => v.color)));
-  const uniqueSizes = Array.from(new Set(product.variants.map((v) => v.size)));
   const [selectedColor, setSelectedColor] = useState<string | undefined>(uniqueColors[0]);
   const [hovered, setHovered] = useState(false);
 
@@ -1043,11 +1059,12 @@ function ProductPortraitCard({
     }).start();
   }, [hoverAnim, hovered]);
 
-  const colorVariant = selectedColor
-    ? product.variants.find((v) => v.color === selectedColor && v.status === 'ACTIVE')
-    : undefined;
+  const variants = product.variants.filter((v) => v.status === 'ACTIVE' && (!selectedColor || v.color === selectedColor));
+  const sizeLabel = [...new Set(variants.map((v) => v.size))].join(', ');
+  const colorVariant = variants.find((v) => v.stockQuantity > 0) ?? variants[0];
   const displayPrice = colorVariant ? colorVariant.price : getLowestActivePrice(product);
-  const totalStock = getTotalActiveStock(product);
+  const totalStock = variants.reduce((sum, variant) => sum + variant.stockQuantity, 0);
+  const activeImage = product.images[catalogImageIndex(product.images, selectedColor)];
 
   return (
     <View
@@ -1067,8 +1084,9 @@ function ProductPortraitCard({
         >
           <View style={styles.cardArtWrap}>
             <GarmentArtwork
-              uri={product.images[0]?.url}
-              altText={product.images[0]?.altText || product.name}
+              uri={activeImage?.url}
+              altText={activeImage?.altText || product.name}
+              fit="contain"
               aspectRatio={3 / 4}
               hideCaption={compactCard}
               frameless={compactCard}
@@ -1101,7 +1119,7 @@ function ProductPortraitCard({
             accessibilityRole="button"
             accessibilityLabel={`Xem nhanh ${product.name}`}
           >
-            <Text style={styles.touchQuickViewIcon}>👁</Text>
+            <Feather name="eye" size={iconSize.xs} color={colors.ink} />
           </Pressable>
         ) : null}
 
@@ -1125,17 +1143,17 @@ function ProductPortraitCard({
             ]}
           >
             <HoverActionCircle
-              icon="⚙"
+              icon="sliders"
               label={`Tùy chọn ${product.name}`}
               onPress={() => onOpenDetail(selectedColor)}
             />
             <HoverActionCircle
-              icon="👁"
+              icon="eye"
               label={`Xem nhanh ${product.name}`}
               onPress={() => onQuickView(selectedColor)}
             />
             <HoverActionCircle
-              icon="＋"
+              icon="plus"
               accent
               label={`Thêm nhanh ${product.name}`}
               onPress={() => onQuickAdd(selectedColor)}
@@ -1158,7 +1176,7 @@ function ProductPortraitCard({
         {!compactCard ? (
           <View style={styles.cardSubMetaRow}>
             <Text style={styles.cardSizeSummary} numberOfLines={1}>
-              Size {uniqueSizes[0]}–{uniqueSizes[uniqueSizes.length - 1]}
+              {sizeLabel ? `Size ${sizeLabel}` : 'Chưa có size'}
             </Text>
             <Text style={styles.cardStockMini}>
               {totalStock > 0 ? `Còn ${totalStock}` : 'Hết'}
@@ -1241,7 +1259,7 @@ function HoverActionCircle({
   accent = false,
   onPress,
 }: {
-  icon: string;
+  icon: React.ComponentProps<typeof Feather>['name'];
   label: string;
   accent?: boolean;
   onPress: () => void;
@@ -1277,7 +1295,7 @@ function HoverActionCircle({
         style={[styles.hoverCircleBtn, accent && styles.hoverCircleAccent, shadows.lifted]}
         accessibilityLabel={label}
       >
-        <Text style={[styles.hoverIconText, accent && { color: '#FFFFFF' }]}>{icon}</Text>
+        <Feather name={icon} size={iconSize.sm} color={accent ? '#FFFFFF' : colors.ink} />
       </Pressable>
     </Animated.View>
   );
@@ -1347,8 +1365,10 @@ const styles = StyleSheet.create({
   content: {
     padding: spacing.xl,
     width: '100%',
+    maxWidth: 1366,
+    alignSelf: 'center',
     gap: spacing.xl,
-    paddingBottom: spacing.xxxl,
+    paddingBottom: spacing.xxl,
   },
   contentMobile: {
     paddingHorizontal: spacing.md,
@@ -1448,7 +1468,7 @@ const styles = StyleSheet.create({
   mintHero: {
     backgroundColor: colors.mintHero,
     borderRadius: radius.lg,
-    padding: spacing.xxl,
+    padding: spacing.xl,
     flexDirection: 'row',
     gap: spacing.xl,
     alignItems: 'center',

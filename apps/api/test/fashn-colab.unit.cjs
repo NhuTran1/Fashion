@@ -42,12 +42,16 @@ test('FASHN gateway checks token, lease, bytes, retries and sequential jobs', as
   assert.equal((await request('/heartbeat', 'POST')).status, 204);
   assert.equal((await request('/heartbeat', 'POST', { 'X-Worker-Id': randomUUID() })).status, 409);
   let processed = 0;
-  const first = provider.generate(input('upper_body', () => { processed += 1; }), AbortSignal.timeout(5000));
+  const landmarkInput = input('upper_body', () => { processed += 1; });
+  const handLandmarks = [Array.from({ length: 21 }, (_, index) => [1000 + index, 3000 + index])];
+  landmarkInput.personImage.handLandmarks = handLandmarks;
+  const first = provider.generate(landmarkInput, AbortSignal.timeout(5000));
   const second = provider.generate(input('lower_body', () => { processed += 1; }), AbortSignal.timeout(5000));
   for (const [category, result] of [['tops', first], ['bottoms', second]]) {
     const job = await (await request('/claim', 'POST')).json();
     assert.equal(job.category, category);
     assert.equal(job.photoType, 'flat-lay');
+    assert.deepEqual(job.handLandmarks, category === 'tops' ? handLandmarks : undefined);
     assert.deepEqual(await (await request('/claim', 'POST')).json(), job);
     const path = `/jobs/${job.jobId}`;
     assert.equal((await request(`${path}/person`, 'GET', { 'X-Job-Lease': randomUUID() })).status, 404);

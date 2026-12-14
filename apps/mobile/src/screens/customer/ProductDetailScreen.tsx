@@ -1,6 +1,8 @@
+import { Feather } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { fashionApi } from '../../api/client';
+import { Footer } from '../../components/Footer';
 import { FadeSlideIn } from '../../components/Motion';
 import {
   EditorialButton,
@@ -11,6 +13,7 @@ import {
 import { useApp } from '../../state/AppContext';
 import {
   colors,
+  iconSize,
   radius,
   resolveColorSwatch,
   shadows,
@@ -18,6 +21,7 @@ import {
   typography,
 } from '../../theme/tokens';
 import { ApiClientError, EntityId, Product, Review, TryOnConfig, Variant } from '../../types/api';
+import { catalogImageIndex, resolveCatalogVariant } from '../../utils/catalogSelection';
 import { formatDateTime, formatVnd } from '../../utils/format';
 
 /** Product detail screen with rounded gallery thumbnails, tactile pill selectors, and smooth reveals. */
@@ -57,6 +61,7 @@ export function ProductDetailScreen({
     try {
       const data = await fashionApi.getProduct(productId);
       setProduct(data);
+      setActiveImageIdx(-1);
       const colorPreferred = initialColor
         ? data.variants.find((v) => v.color === initialColor && v.stockQuantity > 0) ??
           data.variants.find((v) => v.color === initialColor)
@@ -116,18 +121,20 @@ export function ProductDetailScreen({
     return product.variants.find((v) => v.size === selectedSize && v.color === selectedColor);
   }, [product, selectedColor, selectedSize]);
 
-  /** Check whether a given size has any variant with positive stock. */
-  const isSizeAvailable = (sz: string): boolean => {
-    if (!product) return false;
-    return product.variants.some((v) => v.size === sz && v.stockQuantity > 0);
-  };
+  /** Giữ tổ hợp đã chọn nếu có; ưu tiên biến thể còn hàng khi cần đổi lựa chọn kia. */
+  function resolveVariant(key: 'size' | 'color', value: string): Variant | undefined {
+    return resolveCatalogVariant(product?.variants ?? [], key, value, key === 'size' ? selectedColor : selectedSize);
+  }
 
-  /** Check whether a color option has stock for the currently selected size. */
-  const isColorAvailableForSize = (clr: string): boolean => {
-    if (!product) return false;
-    const match = product.variants.find((v) => v.size === selectedSize && v.color === clr);
-    return Boolean(match && match.stockQuantity > 0);
-  };
+  /** Đồng bộ tùy chọn, ảnh và số lượng mua theo biến thể vừa chọn. */
+  function selectVariant(variant: Variant | undefined) {
+    if (!variant) return;
+    setSelectedSize(variant.size);
+    setSelectedColor(variant.color);
+    setActiveImageIdx(-1);
+    setQuantity(1);
+    setCartActionError(null);
+  }
 
   /** Add selected variant to Customer cart; redirects Guest to login or reloads on OUT_OF_STOCK. */
   const handleAddToCart = async () => {
@@ -189,7 +196,8 @@ export function ProductDetailScreen({
 
   const isWide = width >= 840;
   const isCompact = width < 640;
-  const activeImage = product.images[activeImageIdx] ?? product.images[0];
+  const visibleImageIndex = activeImageIdx >= 0 ? activeImageIdx : catalogImageIndex(product.images, selectedColor);
+  const activeImage = product.images[visibleImageIndex];
   const outOfStock = !selectedVariant || selectedVariant.stockQuantity <= 0;
 
   return (
@@ -198,7 +206,13 @@ export function ProductDetailScreen({
       contentContainerStyle={[styles.content, isCompact && styles.contentMobile]}
     >
       <View style={styles.breadcrumbRow}>
-        <EditorialButton label="Quay lại" variant="secondary" compact onPress={goBack} />
+        <EditorialButton
+          label="Quay lại"
+          variant="secondary"
+          size="sm"
+          icon={<Feather name="arrow-left" size={iconSize.xs} color={colors.ink} />}
+          onPress={goBack}
+        />
       </View>
 
       <FadeSlideIn distance={14}>
@@ -216,6 +230,7 @@ export function ProductDetailScreen({
               <GarmentArtwork
                 uri={activeImage?.url}
                 altText={activeImage?.altText || product.name}
+                fit="contain"
                 aspectRatio={isWide ? 3 / 4 : undefined}
                 height={isWide ? undefined : 290}
               />
@@ -226,7 +241,7 @@ export function ProductDetailScreen({
                   <Pressable
                     key={img.id}
                     onPress={() => setActiveImageIdx(idx)}
-                    style={[styles.thumbBox, idx === activeImageIdx && styles.thumbBoxActive]}
+                    style={[styles.thumbBox, idx === visibleImageIndex && styles.thumbBoxActive]}
                   >
                     <GarmentArtwork uri={img.url} altText={img.altText} height={58} hideCaption />
                   </Pressable>
@@ -265,21 +280,14 @@ export function ProductDetailScreen({
               <View style={styles.optionRow}>
                 {sizes.map((sz) => {
                   const active = selectedSize === sz;
-                  const available = isSizeAvailable(sz);
+                  const variant = resolveVariant('size', sz);
+                  const available = Boolean(variant && variant.stockQuantity > 0);
                   return (
                     <Pressable
                       key={sz}
-                      onPress={() => {
-                        setSelectedSize(sz);
-                        const directMatch = product.variants.find(
-                          (v) => v.size === sz && v.color === selectedColor,
-                        );
-                        if (!directMatch) {
-                          const fallback = product.variants.find((v) => v.size === sz);
-                          if (fallback) setSelectedColor(fallback.color);
-                        }
-                        setQuantity(1);
-                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => selectVariant(variant)}
                       style={[
                         styles.optionBtn,
                         active && styles.optionBtnActive,
@@ -306,23 +314,19 @@ export function ProductDetailScreen({
               <View style={styles.optionRow}>
                 {colorList.map((clr) => {
                   const active = selectedColor === clr;
-                  const exists = product.variants.some(
-                    (v) => v.size === selectedSize && v.color === clr,
-                  );
-                  const available = isColorAvailableForSize(clr);
+                  const variant = resolveVariant('color', clr);
+                  const available = Boolean(variant && variant.stockQuantity > 0);
                   return (
                     <Pressable
                       key={clr}
-                      disabled={!exists}
-                      onPress={() => {
-                        setSelectedColor(clr);
-                        setQuantity(1);
-                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => selectVariant(variant)}
                       style={[
                         styles.optionBtn,
                         styles.colorOptionBtn,
                         active && styles.optionBtnActive,
-                        (!exists || !available) && styles.optionBtnOos,
+                        !available && styles.optionBtnOos,
                       ]}
                     >
                       <View
@@ -335,11 +339,11 @@ export function ProductDetailScreen({
                         style={[
                           styles.optionText,
                           active && styles.optionTextActive,
-                          (!exists || !available) && styles.optionTextOos,
+                          !available && styles.optionTextOos,
                         ]}
                       >
                         {clr}
-                        {!available && exists ? ' (Hết)' : ''}
+                        {!available ? ' (Hết)' : ''}
                       </Text>
                     </Pressable>
                   );
@@ -376,29 +380,56 @@ export function ProductDetailScreen({
               </View>
             ) : null}
 
-            <View style={styles.ctaGroup}>
+            <View style={[styles.ctaGroup, isWide && styles.ctaGroupWide]}>
               <EditorialButton
                 label={
-                  !user
-                    ? 'Đăng nhập để thêm vào giỏ'
-                    : outOfStock
-                      ? 'Biến thể hết hàng'
+                  outOfStock
+                    ? 'Biến thể hết hàng'
+                    : !user
+                      ? 'Đăng nhập để thêm vào giỏ'
                       : 'Thêm vào giỏ hàng'
                 }
+                icon={
+                  <Feather
+                    name="shopping-bag"
+                    size={iconSize.sm}
+                    color="#FFFFFF"
+                  />
+                }
+                size="md"
+                maxWidth={isWide ? 240 : undefined}
                 onPress={() => void handleAddToCart()}
                 loading={addingToCart}
-                disabled={Boolean(user && outOfStock)}
+                disabled={outOfStock}
               />
+              {tryOnConfig?.enabled || fashionApi.isMockMode() ? (
+                <EditorialButton
+                  label="Thử đồ AI"
+                  variant="secondary"
+                  size="md"
+                  maxWidth={isWide ? 180 : undefined}
+                  icon={<Feather name="camera" size={iconSize.sm} color={colors.accent} />}
+                  onPress={() =>
+                    navigate({
+                      name: 'tryon',
+                      productId: product.id,
+                      variantId: selectedVariant?.id,
+                      initialColor: selectedColor || undefined,
+                    })
+                  }
+                />
+              ) : null}
               {user?.role === 'CUSTOMER' ? (
                 <EditorialButton
                   label="Mở giỏ hàng"
-                  variant="secondary"
+                  variant="ghost"
+                  size="md"
                   onPress={() => navigate({ name: 'cart' })}
                 />
               ) : null}
             </View>
 
-            {/* AC-14: AI Try-On Studio entry (enabled when TRYON_ENABLED=true, or Studio UI preview in Mock) */}
+            {/* AC-14: AI Try-On Studio info */}
             <View style={styles.aiNotice}>
               <Text style={styles.aiNoticeTitle}>
                 {tryOnConfig?.enabled
@@ -407,24 +438,9 @@ export function ProductDetailScreen({
               </Text>
               <Text style={styles.aiNoticeBody}>
                 {tryOnConfig?.enabled
-                  ? 'Thử trang phục này lên ảnh hoặc camera của bạn bằng Colab GPU (2 biến thể 3:4 / 9:16). Luồng mua COD luôn độc lập.'
+                  ? 'Thử trang phục này lên ảnh hoặc camera của bạn (hỗ trợ ảnh flat-lay hợp lệ). Luồng mua COD luôn độc lập.'
                   : 'Tính năng AI Try-On đang tắt trên server. Luồng chọn size và đặt hàng COD hoạt động hoàn toàn độc lập (AC-14).'}
               </Text>
-              {tryOnConfig?.enabled || fashionApi.isMockMode() ? (
-                <EditorialButton
-                  label="✨ Thử đồ AI với ảnh của bạn"
-                  variant="secondary"
-                  compact
-                  onPress={() =>
-                    navigate({
-                      name: 'tryon',
-                      productId: product.id,
-                      initialColor: selectedColor || undefined,
-                    })
-                  }
-                  style={{ marginTop: spacing.xs, alignSelf: 'flex-start' }}
-                />
-              ) : null}
             </View>
           </View>
         </View>
@@ -471,6 +487,8 @@ export function ProductDetailScreen({
           )}
         </View>
       </FadeSlideIn>
+
+      <Footer />
     </ScrollView>
   );
 }
@@ -481,8 +499,10 @@ const styles = StyleSheet.create({
   content: {
     padding: spacing.xl,
     width: '100%',
+    maxWidth: 1180,
+    alignSelf: 'center',
     gap: spacing.lg,
-    paddingBottom: spacing.xxxl,
+    paddingBottom: spacing.xxl,
   },
   contentMobile: {
     padding: spacing.md,
@@ -582,7 +602,8 @@ const styles = StyleSheet.create({
   qtyRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
+    gap: spacing.lg,
     paddingTop: spacing.xs,
   },
   stepper: {
@@ -619,6 +640,7 @@ const styles = StyleSheet.create({
   },
   inlineErrorText: { fontFamily: typography.sans, fontSize: 13, color: colors.danger },
   ctaGroup: { gap: spacing.sm, marginTop: spacing.xs },
+  ctaGroupWide: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
   aiNotice: {
     marginTop: spacing.sm,
     padding: spacing.lg,

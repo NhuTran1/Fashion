@@ -1,3 +1,4 @@
+import { Feather } from '@expo/vector-icons';
 import React, { useRef, useState } from 'react';
 import {
   Platform,
@@ -9,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useApp } from '../state/AppContext';
-import { colors, radius, shadows, spacing, typography } from '../theme/tokens';
+import { colors, iconSize, radius, shadows, spacing, typography } from '../theme/tokens';
 
 /** Demo P1 Voucher definitions displayed in Sudes-inspired ticket strip. */
 export interface DemoVoucher {
@@ -108,7 +109,7 @@ export function VoucherStrip(): React.ReactElement {
             accessibilityRole="button"
             accessibilityLabel="Voucher trước"
           >
-            <Text style={styles.arrowText}>‹</Text>
+            <Feather name="chevron-left" size={iconSize.sm} color={colors.ink} />
           </Pressable>
           <Pressable
             onPress={() => scrollBy(330)}
@@ -116,7 +117,7 @@ export function VoucherStrip(): React.ReactElement {
             accessibilityRole="button"
             accessibilityLabel="Voucher tiếp theo"
           >
-            <Text style={styles.arrowText}>›</Text>
+            <Feather name="chevron-right" size={iconSize.sm} color={colors.ink} />
           </Pressable>
         </View>
       </View>
@@ -257,8 +258,8 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   ticketCard: {
-    width: 316,
-    minHeight: 118,
+    width: 308,
+    minHeight: 100,
     backgroundColor: colors.surface,
     borderRadius: radius.sm,
     borderWidth: 1,
@@ -270,7 +271,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   ticketCardCompact: {
-    minHeight: 88,
+    minHeight: 84,
     padding: 6,
   },
   notchTop: {

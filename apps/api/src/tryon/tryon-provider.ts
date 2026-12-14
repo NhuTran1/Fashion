@@ -7,10 +7,12 @@ export interface TryOnImage {
   contentType: string;
 }
 
+export type TryOnHandLandmarks = [number, number][][];
+
 export interface TryOnProviderInput {
   jobId?: string;
   onProcessing?: () => void;
-  personImage: TryOnImage & { filename: string };
+  personImage: TryOnImage & { filename: string; handLandmarks?: TryOnHandLandmarks };
   backgroundImage?: TryOnImage & { filename: string };
   garment: {
     name: string;

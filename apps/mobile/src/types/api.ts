@@ -141,6 +141,7 @@ export interface Variant {
 export interface ImageInput {
   storageKey: string;
   altText?: string;
+  color?: string | null;
   sortOrder?: number;
 }
 
@@ -150,6 +151,7 @@ export interface ProductImage {
   id: EntityId;
   url: string;
   altText: string;
+  color?: string;
   sortOrder: number;
 }
 

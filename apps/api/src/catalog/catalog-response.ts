@@ -31,7 +31,7 @@ export const IMAGE_ORDER: Prisma.ProductImageOrderByWithRelationInput[] = [
 
 // Tạo URL theo ID đã gắn với sản phẩm và phạm vi truy cập của response.
 export function catalogImage(
-  { id, productId, altText, sortOrder }: ProductImage,
+  { id, productId, altText, color, sortOrder }: ProductImage,
   audience: 'public' | 'admin',
 ) {
   const prefix = audience === 'admin' ? '/api/v1/admin' : '/api/v1';
@@ -45,6 +45,7 @@ export function catalogImage(
       id.toString() +
       '/file',
     altText: altText ?? '',
+    ...(color ? { color } : {}),
     sortOrder,
   };
 }

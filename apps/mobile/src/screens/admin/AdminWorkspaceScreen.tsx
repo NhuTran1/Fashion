@@ -1,10 +1,29 @@
-import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import React, { useEffect, useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { FadeSlideIn } from '../../components/Motion';
-import { EditorialButton, StateCard, StatusBadge } from '../../components/UiPrimitives';
+import { StateCard, StatusBadge } from '../../components/UiPrimitives';
 import { useApp } from '../../state/AppContext';
-import { colors, radius, shadows, spacing, typography } from '../../theme/tokens';
-import { AdminCatalogPanel } from './AdminCatalogPanel';
+import {
+  breakpoints,
+  colors,
+  iconSize,
+  radius,
+  shadows,
+  spacing,
+  typography,
+  webTransition,
+} from '../../theme/tokens';
+import { AdminCategoriesPanel } from './AdminCategoriesPanel';
+import { AdminProductsPanel } from './AdminProductsPanel';
 import {
   AdminInventoryPanel,
   AdminOrdersPanel,
@@ -12,20 +31,56 @@ import {
   AdminUsersPanel,
 } from './AdminOperationsPanels';
 
-type AdminTab = 'orders' | 'catalog' | 'inventory' | 'reviews' | 'users';
+export type AdminTab = 'orders' | 'categories' | 'products' | 'inventory' | 'reviews' | 'users';
+type FeatherIconName = React.ComponentProps<typeof Feather>['name'];
+
+interface SidebarItem {
+  id: AdminTab;
+  label: string;
+  icon: FeatherIconName;
+  allowed: boolean;
+}
+
+interface SidebarGroup {
+  title: string;
+  items: SidebarItem[];
+}
+
+function normalizeInitialTab(tab?: string): AdminTab {
+  if (tab === 'catalog') return 'products';
+  if (
+    tab === 'orders' ||
+    tab === 'categories' ||
+    tab === 'products' ||
+    tab === 'inventory' ||
+    tab === 'reviews' ||
+    tab === 'users'
+  ) {
+    return tab;
+  }
+  return 'orders';
+}
 
 /**
- * Web-first Admin & Staff Operations Workspace with soft rounded panels,
- * animated tab transitions, and M1-10 authorization-aware routing.
+ * Khu vực quản trị Admin & Staff:
+ * - Desktop: Sidebar phân nhóm cố định + vùng nội dung maxWidth chuẩn.
+ * - Mobile/Tablet: Header gọn + Drawer điều hướng không tràn ngang.
  */
 export function AdminWorkspaceScreen({
   initialTab = 'orders',
 }: {
-  initialTab?: AdminTab;
+  initialTab?: string;
 }): React.ReactElement {
   const { user, sessionLoading, navigate, hasStaffPermission } = useApp();
   const { width } = useWindowDimensions();
-  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<AdminTab>(() => normalizeInitialTab(initialTab));
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(normalizeInitialTab(initialTab));
+    }
+  }, [initialTab]);
 
   if (sessionLoading) {
     return (
@@ -63,116 +118,214 @@ export function AdminWorkspaceScreen({
     );
   }
 
-  const tabs: Array<{ id: AdminTab; label: string; allowed: boolean }> = [
+  const canEditCatalog = user.role === 'ADMIN' || hasStaffPermission('catalog.content.edit');
+
+  const groups: SidebarGroup[] = [
     {
-      id: 'orders',
-      label: 'Đơn hàng & COD',
-      allowed: user.role === 'ADMIN' || hasStaffPermission('orders.read'),
+      title: 'QUẢN LÝ BÁN HÀNG',
+      items: [
+        {
+          id: 'orders',
+          label: 'Đơn hàng & COD',
+          icon: 'shopping-bag',
+          allowed: user.role === 'ADMIN' || hasStaffPermission('orders.read'),
+        },
+      ],
     },
     {
-      id: 'catalog',
-      label: 'Catalog & Ảnh',
-      allowed: user.role === 'ADMIN' || hasStaffPermission('catalog.content.edit'),
+      title: 'QUẢN LÝ SẢN PHẨM',
+      items: [
+        {
+          id: 'categories',
+          label: 'Danh mục',
+          icon: 'folder',
+          allowed: canEditCatalog,
+        },
+        {
+          id: 'products',
+          label: 'Sản phẩm',
+          icon: 'package',
+          allowed: canEditCatalog,
+        },
+        {
+          id: 'inventory',
+          label: 'Tồn kho SKU',
+          icon: 'layers',
+          allowed: user.role === 'ADMIN' || hasStaffPermission('inventory.adjust'),
+        },
+      ],
     },
     {
-      id: 'inventory',
-      label: 'Tồn kho SKU',
-      allowed: user.role === 'ADMIN' || hasStaffPermission('inventory.adjust'),
+      title: 'QUẢN TRỊ',
+      items: [
+        {
+          id: 'reviews',
+          label: 'Kiểm duyệt đánh giá',
+          icon: 'message-square',
+          allowed: user.role === 'ADMIN',
+        },
+        {
+          id: 'users',
+          label: 'Tài khoản & RBAC',
+          icon: 'users',
+          allowed: user.role === 'ADMIN',
+        },
+      ],
     },
-    { id: 'reviews', label: 'Kiểm duyệt Đánh giá', allowed: user.role === 'ADMIN' },
-    { id: 'users', label: 'Tài khoản & RBAC', allowed: user.role === 'ADMIN' },
   ];
 
-  const isWide = width >= 900;
+  const allItems = groups.flatMap((g) => g.items);
+  const currentItem = allItems.find((item) => item.id === activeTab) ?? allItems[0];
+  const isWide = width >= breakpoints.desktop;
 
-  return (
-    <View style={[styles.shell, isWide && styles.shellWide]}>
-      {/* Soft elevated left rail on wide screens / sleek horizontal rail on compact mobile */}
-      <View style={[styles.rail, shadows.card, isWide && styles.railWide]}>
-        <View style={[styles.railHeader, !isWide && styles.railHeaderCompact]}>
-          <View style={styles.railTitleGroup}>
-            <Text style={[styles.railTitle, !isWide && styles.railTitleCompact]}>
-              Quản trị cửa hàng
-            </Text>
-            <StatusBadge
-              label={user.role === 'ADMIN' ? 'ADMIN · MVP A' : 'STAFF · MVP B'}
-              tone={user.role === 'ADMIN' ? 'accent' : 'warning'}
-            />
-          </View>
-          {!isWide ? (
-            <EditorialButton
-              label="Cửa hàng"
-              variant="secondary"
-              compact
-              onPress={() => navigate({ name: 'catalog' })}
-            />
-          ) : null}
+  const renderSidebarContent = (onPicked?: () => void) => (
+    <View style={styles.sidebarInner}>
+      <View style={styles.sidebarBrand}>
+        <View style={styles.sidebarTitleRow}>
+          <Text style={styles.sidebarTitle}>Quản trị cửa hàng</Text>
+          <StatusBadge
+            label={user.role === 'ADMIN' ? 'ADMIN' : 'STAFF'}
+            tone={user.role === 'ADMIN' ? 'accent' : 'warning'}
+          />
         </View>
-        {isWide ? (
-          <View style={styles.tabCol}>
-            {tabs.map((t) => {
-              const active = activeTab === t.id;
-              return (
-                <Pressable
-                  key={t.id}
-                  onPress={() => setActiveTab(t.id)}
-                  style={[
-                    styles.navItem,
-                    active && styles.navItemActive,
-                    !t.allowed && { opacity: 0.65 },
-                  ]}
-                >
-                  <Text style={[styles.navText, active && styles.navTextActive]}>
-                    {t.label}
-                    {!t.allowed ? ' (403)' : ''}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={styles.tabRow}>
-              {tabs.map((t) => {
-                const active = activeTab === t.id;
+        <Text style={styles.sidebarEmail} numberOfLines={1}>
+          {user.email}
+        </Text>
+      </View>
+
+      <View style={styles.groupList}>
+        {groups.map((group) => (
+          <View key={group.title} style={styles.groupBlock}>
+            <Text style={styles.groupHeading}>{group.title}</Text>
+            <View style={styles.groupItems}>
+              {group.items.map((item) => {
+                const active = activeTab === item.id;
                 return (
                   <Pressable
-                    key={t.id}
-                    onPress={() => setActiveTab(t.id)}
+                    key={item.id}
+                    onPress={() => {
+                      setActiveTab(item.id);
+                      onPicked?.();
+                    }}
                     style={[
                       styles.navItem,
+                      webTransition,
                       active && styles.navItemActive,
-                      !t.allowed && { opacity: 0.65 },
+                      !item.allowed && styles.navItemMuted,
                     ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.label}
                   >
-                    <Text style={[styles.navText, active && styles.navTextActive]}>
-                      {t.label}
-                      {!t.allowed ? ' (403)' : ''}
+                    <Feather
+                      name={item.icon}
+                      size={iconSize.sm}
+                      color={active ? colors.accent : colors.muted}
+                    />
+                    <Text
+                      style={[styles.navText, active && styles.navTextActive]}
+                      numberOfLines={1}
+                    >
+                      {item.label}
                     </Text>
+                    {!item.allowed ? <Text style={styles.lockTag}>403</Text> : null}
                   </Pressable>
                 );
               })}
             </View>
-          </ScrollView>
-        )}
-        {isWide ? (
-          <EditorialButton
-            label="Xem góc nhìn Customer"
-            variant="secondary"
-            compact
-            onPress={() => navigate({ name: 'catalog' })}
-          />
-        ) : null}
-      </View>
+          </View>
+        ))}
 
-      <ScrollView style={styles.main} contentContainerStyle={styles.mainContent}>
-        <FadeSlideIn key={activeTab} distance={10} duration={240}>
-          {activeTab === 'orders' ? <AdminOrdersPanel /> : null}
-          {activeTab === 'catalog' ? <AdminCatalogPanel /> : null}
-          {activeTab === 'inventory' ? <AdminInventoryPanel /> : null}
-          {activeTab === 'reviews' ? <AdminReviewsPanel /> : null}
-          {activeTab === 'users' ? <AdminUsersPanel /> : null}
-        </FadeSlideIn>
+        <View style={styles.groupBlock}>
+          <Text style={styles.groupHeading}>ĐIỀU HƯỚNG KHÁC</Text>
+          <Pressable
+            onPress={() => {
+              onPicked?.();
+              navigate({ name: 'catalog' });
+            }}
+            style={[styles.navItem, webTransition]}
+            accessibilityRole="button"
+            accessibilityLabel="Xem cửa hàng"
+          >
+            <Feather name="external-link" size={iconSize.sm} color={colors.muted} />
+            <Text style={styles.navText}>Xem cửa hàng</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+
+  return (
+    <View style={[styles.shell, isWide && styles.shellWide]}>
+      {isWide ? (
+        <View style={[styles.sidebarDesktop, shadows.soft]}>
+          <ScrollView showsVerticalScrollIndicator={false}>{renderSidebarContent()}</ScrollView>
+        </View>
+      ) : (
+        <View style={[styles.mobileTopBar, shadows.soft]}>
+          <Pressable
+            onPress={() => setDrawerOpen(true)}
+            style={styles.mobileMenuBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Mở menu quản trị"
+          >
+            <Feather name="menu" size={iconSize.md} color={colors.ink} />
+          </Pressable>
+          <View style={styles.mobileTopInfo}>
+            <Text style={styles.mobileTopTitle} numberOfLines={1}>
+              {currentItem.label}
+            </Text>
+          </View>
+          <StatusBadge
+            label={user.role === 'ADMIN' ? 'ADMIN' : 'STAFF'}
+            tone={user.role === 'ADMIN' ? 'accent' : 'warning'}
+          />
+        </View>
+      )}
+
+      {/* Mobile/Tablet Sidebar Drawer */}
+      {!isWide ? (
+        <Modal
+          visible={drawerOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setDrawerOpen(false)}
+        >
+          <View style={styles.drawerOverlay}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawerOpen(false)} />
+            <View style={[styles.drawerPanel, shadows.lifted]}>
+              <View style={styles.drawerCloseRow}>
+                <Text style={styles.drawerCaption}>Menu quản trị</Text>
+                <Pressable
+                  onPress={() => setDrawerOpen(false)}
+                  style={styles.drawerCloseBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Đóng menu quản trị"
+                >
+                  <Feather name="x" size={iconSize.md} color={colors.ink} />
+                </Pressable>
+              </View>
+              <ScrollView showsVerticalScrollIndicator={false}>
+                {renderSidebarContent(() => setDrawerOpen(false))}
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+
+      <ScrollView
+        style={styles.main}
+        contentContainerStyle={[styles.mainContent, !isWide && styles.mainContentMobile]}
+      >
+        <View style={styles.mainInner}>
+          <FadeSlideIn key={activeTab} distance={8} duration={200}>
+            {activeTab === 'orders' ? <AdminOrdersPanel /> : null}
+            {activeTab === 'categories' ? <AdminCategoriesPanel /> : null}
+            {activeTab === 'products' ? <AdminProductsPanel /> : null}
+            {activeTab === 'inventory' ? <AdminInventoryPanel /> : null}
+            {activeTab === 'reviews' ? <AdminReviewsPanel /> : null}
+            {activeTab === 'users' ? <AdminUsersPanel /> : null}
+          </FadeSlideIn>
+        </View>
       </ScrollView>
     </View>
   );
@@ -191,56 +344,178 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.canvas,
     width: '100%',
+    minHeight: 0,
   },
   shellWide: {
     flexDirection: 'row',
-    gap: spacing.lg,
-    padding: spacing.xl,
+    alignItems: 'stretch',
   },
-  rail: {
+  sidebarDesktop: {
+    width: 248,
+    flexShrink: 0,
     backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    gap: spacing.md,
-  },
-  railWide: {
-    width: 250,
-    borderWidth: 1,
-    borderRadius: radius.lg,
-    alignSelf: 'flex-start',
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
     padding: spacing.lg,
   },
-  railHeader: { gap: spacing.xs },
-  railHeaderCompact: {
+  sidebarInner: {
+    gap: spacing.lg,
+  },
+  sidebarBrand: {
+    gap: 4,
+    paddingBottom: spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  sidebarTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
+    gap: spacing.xs,
   },
-  railTitleGroup: {
-    gap: 4,
-    flexShrink: 1,
-    alignItems: 'flex-start',
+  sidebarTitle: {
+    fontFamily: typography.serif,
+    fontSize: 17,
+    fontWeight: '800',
+    color: colors.ink,
   },
-  railTitle: { fontFamily: typography.serif, fontSize: 19, color: colors.ink },
-  railTitleCompact: { fontSize: 17 },
-  tabCol: { gap: spacing.xs },
-  tabRow: { flexDirection: 'row', gap: spacing.xs },
+  sidebarEmail: {
+    fontFamily: typography.sans,
+    fontSize: 12,
+    color: colors.muted,
+  },
+  groupList: {
+    gap: spacing.lg,
+  },
+  groupBlock: {
+    gap: 6,
+  },
+  groupHeading: {
+    fontFamily: typography.sans,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    color: colors.muted,
+    paddingHorizontal: spacing.sm,
+  },
+  groupItems: {
+    gap: 3,
+  },
   navItem: {
-    paddingHorizontal: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 40,
+    paddingHorizontal: spacing.sm,
     paddingVertical: 8,
-    borderRadius: radius.pill,
+    borderRadius: radius.sm,
+  },
+  navItemActive: {
+    backgroundColor: colors.accentSoft,
+  },
+  navItemMuted: {
+    opacity: 0.6,
+  },
+  navText: {
+    flex: 1,
+    fontFamily: typography.sans,
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.ink,
+  },
+  navTextActive: {
+    color: colors.accent,
+    fontWeight: '700',
+  },
+  lockTag: {
+    fontFamily: typography.mono,
+    fontSize: 10,
+    color: colors.danger,
+    backgroundColor: colors.dangerSoft,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: radius.xs,
+  },
+  mobileTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  mobileMenuBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: radius.sm,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surfaceSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  navItemActive: {
-    borderColor: '#BEE4CE',
-    backgroundColor: colors.accentSoft,
+  mobileTopInfo: {
+    flex: 1,
+    minWidth: 0,
   },
-  navText: { fontFamily: typography.sans, fontSize: 13, color: colors.ink },
-  navTextActive: { color: colors.accent, fontWeight: '700' },
-  main: { flex: 1 },
-  mainContent: { padding: spacing.md, paddingBottom: spacing.xxxl },
+  mobileTopTitle: {
+    fontFamily: typography.sans,
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  drawerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 20, 0.45)',
+    flexDirection: 'row',
+  },
+  drawerPanel: {
+    width: '82%',
+    maxWidth: 300,
+    height: '100%',
+    backgroundColor: colors.surface,
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+    padding: spacing.lg,
+  },
+  drawerCloseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.md,
+  },
+  drawerCaption: {
+    fontFamily: typography.sans,
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.muted,
+    textTransform: 'uppercase',
+  },
+  drawerCloseBtn: {
+    minWidth: 40,
+    minHeight: 40,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceSoft,
+  },
+  main: {
+    flex: 1,
+    minHeight: 0,
+  },
+  mainContent: {
+    padding: spacing.xl,
+    paddingBottom: spacing.xxxl,
+  },
+  mainContentMobile: {
+    padding: spacing.md,
+    paddingBottom: spacing.xxxl,
+  },
+  mainInner: {
+    width: '100%',
+    maxWidth: 1180,
+    alignSelf: 'center',
+  },
 });

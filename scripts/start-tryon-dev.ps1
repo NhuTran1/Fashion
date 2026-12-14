@@ -1,3 +1,5 @@
+param([switch]$Leffa)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $envFile = Join-Path $root '.env'
@@ -7,7 +9,7 @@ $ngrok = (Get-Command ngrok.exe -ErrorAction SilentlyContinue).Source
 if (-not $ngrok) { throw 'Cần cài ngrok và đưa ngrok.exe vào PATH.' }
 
 # Đọc local config một lần và chỉ chuyển các bí mật ngrok/gateway vào tiến trình tương ứng.
-$keys = 'NGROK_AUTHTOKEN','NAMZIO_GATEWAY_URL','TRYON_WORKER_TOKEN','TRYON_GATEWAY_PORT','TRYON_FASHN_ASSETS','DATABASE_URL','APP_PORT'
+$keys = 'NGROK_AUTHTOKEN','NAMZIO_GATEWAY_URL','TRYON_WORKER_TOKEN','TRYON_GATEWAY_PORT','TRYON_FASHN_ASSETS','TRYON_FASHN_TOPS_ONLY','DATABASE_URL','APP_PORT'
 $readConfig = 'const keys=process.argv.slice(1);process.stdout.write(JSON.stringify(Object.fromEntries(keys.map(k=>[k,process.env[k]||null]))))'
 $config = & $node "--env-file=$envFile" -e $readConfig @keys | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or -not $config) { throw 'Không đọc được .env.' }
@@ -36,9 +38,16 @@ function Start-DevChild($file, $arguments, $directory, $variables) {
 }
 
 try {
+    if ($Leffa) {
+        $assets = Get-Content -LiteralPath $assetsFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $tops = @($assets | Where-Object { $_.category -ceq 'tops' })
+        if ($tops.Count -eq 0) { throw 'Leffa VITON-HD cần ít nhất một biến thể áo flat-lay đã xác nhận.' }
+    }
+
     $api = Start-DevChild $env:ComSpec '/d /c npm.cmd run start:dev --workspace apps/api' $root @{
         TRYON_ENABLED = 'true'; TRYON_PROVIDER = 'fashn-colab-dev'; TRYON_GATEWAY_PORT = $gatewayPort;
         TRYON_WORKER_TOKEN = $config.TRYON_WORKER_TOKEN; TRYON_FASHN_ASSETS = $assetsFile;
+        TRYON_FASHN_TOPS_ONLY = if ($Leffa) { 'true' } else { 'false' };
         DATABASE_URL = $config.DATABASE_URL; APP_PORT = $apiPort; APP_HOST = '127.0.0.1';
         NODE_ENV = 'development'; AUTH_DEV_HTTP_CORS = 'true'; AUTH_WEB_ORIGIN = 'http://localhost:8081'
     }
@@ -60,7 +69,8 @@ try {
     $tunnel = Start-DevChild $ngrok "http http://127.0.0.1:$gatewayPort --url=$domain --inspect=false" $root @{
         NGROK_AUTHTOKEN = $config.NGROK_AUTHTOKEN
     }
-    Write-Host 'NAMZIO Web http://localhost:8081. Chạy START_NAMZIO_WORKER trên Colab T4.'
+    $cell = if ($Leffa) { 'START_NAMZIO_WORKER_LEFFA' } else { 'START_NAMZIO_WORKER' }
+    Write-Host "NAMZIO Web http://localhost:8081. Chạy $cell trên Colab T4."
     while (-not ($api.HasExited -or $web.HasExited -or $tunnel.HasExited)) { Start-Sleep -Seconds 1 }
     throw 'Một tiến trình NAMZIO đã dừng. Kiểm tra output phía trên.'
 } finally {

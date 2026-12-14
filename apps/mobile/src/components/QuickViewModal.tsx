@@ -19,6 +19,7 @@ import {
   typography,
 } from '../theme/tokens';
 import { ApiClientError, Product } from '../types/api';
+import { catalogImageIndex, resolveCatalogVariant } from '../utils/catalogSelection';
 import { formatVnd } from '../utils/format';
 import { FadeSlideIn } from './Motion';
 import { EditorialButton, GarmentArtwork, StatusBadge } from './UiPrimitives';
@@ -77,6 +78,17 @@ export function QuickViewModal({
   }, [product, selectedColor, selectedSize]);
 
   if (!product) return null;
+  const activeImage = product.images[catalogImageIndex(product.images, selectedColor)];
+
+  /** Cập nhật màu, size và số lượng theo cùng một SKU trong cửa sổ xem nhanh. */
+  function selectOption(key: 'size' | 'color', value: string) {
+    const variant = resolveCatalogVariant(product?.variants ?? [], key, value, key === 'size' ? selectedColor : selectedSize);
+    if (!variant) return;
+    setSelectedSize(variant.size);
+    setSelectedColor(variant.color);
+    setQuantity(1);
+    setError(null);
+  }
 
   /** Add selected variant to Customer cart directly from Quick View modal. */
   const handleAdd = async () => {
@@ -136,8 +148,9 @@ export function QuickViewModal({
             <View style={[styles.contentRow, isCompact && styles.contentRowMobile]}>
               <View style={[styles.artCol, isCompact && styles.artColMobile]}>
                 <GarmentArtwork
-                  uri={product.images[0]?.url}
-                  altText={product.name}
+                  uri={activeImage?.url}
+                  altText={activeImage?.altText || product.name}
+                  fit="contain"
                   aspectRatio={isCompact ? undefined : 3 / 4}
                   height={isCompact ? 200 : undefined}
                   overrideToneHex={
@@ -171,7 +184,7 @@ export function QuickViewModal({
                   {sizes.map((sz) => (
                     <Pressable
                       key={sz}
-                      onPress={() => setSelectedSize(sz)}
+                      onPress={() => selectOption('size', sz)}
                       style={[styles.chip, selectedSize === sz && styles.chipActive]}
                     >
                       <Text style={[styles.chipText, selectedSize === sz && styles.chipTextActive]}>
@@ -186,7 +199,7 @@ export function QuickViewModal({
                   {colorList.map((clr) => (
                     <Pressable
                       key={clr}
-                      onPress={() => setSelectedColor(clr)}
+                      onPress={() => selectOption('color', clr)}
                       style={[styles.chip, selectedColor === clr && styles.chipActive]}
                     >
                       <View
@@ -229,14 +242,14 @@ export function QuickViewModal({
                 <View style={styles.actions}>
                   <EditorialButton
                     label={
-                      !user
-                        ? 'Đăng nhập để thêm giỏ'
-                        : outOfStock
-                          ? 'Hết hàng'
+                      outOfStock
+                        ? 'Hết hàng'
+                        : !user
+                          ? 'Đăng nhập để thêm giỏ'
                           : 'Thêm vào giỏ hàng'
                     }
                     loading={adding}
-                    disabled={Boolean(user && outOfStock)}
+                    disabled={outOfStock}
                     onPress={() => void handleAdd()}
                   />
                   <EditorialButton

@@ -22,7 +22,7 @@ import type {
   TryOnAspectRatio,
   TryOnGarmentType,
 } from './tryon.dto';
-import { TRY_ON_PROVIDER, type TryOnProvider } from './tryon-provider';
+import { TRY_ON_PROVIDER, type TryOnHandLandmarks, type TryOnProvider } from './tryon-provider';
 import {
   readTryOnWorkerDetail,
   tryOnWorkerBaseUrl,
@@ -66,6 +66,22 @@ interface StoredTempPhoto {
   filePath: string;
   contentType: string;
   expiresAtMs: number;
+  handLandmarks?: TryOnHandLandmarks;
+}
+
+/** Chỉ giữ tối đa hai tay hợp lệ cùng vòng đời ảnh tạm. */
+function parseHandLandmarks(raw: unknown): TryOnHandLandmarks | undefined {
+  if (typeof raw !== 'string' || raw.length > 2048) return undefined;
+  try {
+    const hands: unknown = JSON.parse(raw);
+    if (!Array.isArray(hands) || hands.length < 1 || hands.length > 2) return undefined;
+    const valid = hands.every(hand => Array.isArray(hand) && hand.length === 21 && hand.every(point =>
+      Array.isArray(point) && point.length === 2 && point.every(value =>
+        Number.isInteger(value) && value >= 0 && value <= 10000)));
+    return valid ? hands as TryOnHandLandmarks : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 interface StoredResultVariant {
@@ -214,6 +230,7 @@ export class TryOnService {
     file: UploadedProductImage,
     consent: unknown,
     kind: 'person' | 'background',
+    rawHandLandmarks?: unknown,
   ): Promise<{ key: string; expiresAt: string }> {
     this.assertEnabled();
     await this.pruneExpired();
@@ -238,12 +255,15 @@ export class TryOnService {
     await writeFile(filePath, file.buffer);
 
     const expiresAtMs = Date.now() + this.ttlMinutes() * 60_000;
+    const handLandmarks = kind === 'person' && this.provider instanceof FashnColabProvider
+      ? parseHandLandmarks(rawHandLandmarks) : undefined;
     this.tempPhotos.set(key, {
       key,
       userId,
       filePath,
       contentType: IMAGE_MEDIA_TYPES[format],
       expiresAtMs,
+      ...(handLandmarks ? { handLandmarks } : {}),
     });
 
     return {
@@ -431,6 +451,7 @@ export class TryOnService {
     };
   }
 
+  /** Đọc ảnh đã duyệt cho gateway hoặc ưu tiên ảnh cùng màu của biến thể cho provider khác. */
   private async lookupGarment(
     productId: bigint,
     variantId: bigint,
@@ -459,9 +480,8 @@ export class TryOnService {
               name: true,
               images: {
                 ...(asset ? { where: { id: BigInt(asset.imageId) } } : {}),
-                take: 1,
                 orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
-                select: { storageKey: true },
+                select: { storageKey: true, color: true },
               },
             },
           },
@@ -470,7 +490,8 @@ export class TryOnService {
       if (!variant) {
         return { name: `Sản phẩm #${productId}`, color: 'Nguyên bản' };
       }
-      const key = variant.product.images[0]?.storageKey;
+      const { images } = variant.product;
+      const key = (images.find((image) => image.color === variant.color) ?? images[0])?.storageKey;
       const stored = key
         ? await this.productStorage.read(key).catch(() => undefined)
         : undefined;
@@ -516,6 +537,7 @@ export class TryOnService {
             bytes: await readFile(person.filePath),
             contentType: person.contentType,
             filename: basename(person.filePath),
+            ...(person.handLandmarks ? { handLandmarks: person.handLandmarks } : {}),
           },
           backgroundImage: background
             ? {

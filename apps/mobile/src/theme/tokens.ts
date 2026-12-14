@@ -116,6 +116,53 @@ export const typography = {
   }),
 } as const;
 
+export const breakpoints = {
+  xs: 320,
+  sm: 360,
+  mobile: 390,
+  tablet: 768,
+  desktop: 1024,
+  wide: 1366,
+} as const;
+
+export const iconSize = {
+  xs: 14,
+  sm: 16,
+  md: 18,
+  lg: 20,
+  xl: 24,
+} as const;
+
+export const buttonSize = {
+  sm: { minHeight: 36, paddingHorizontal: 14, paddingVertical: 6, fontSize: 13 },
+  md: { minHeight: 42, paddingHorizontal: 20, paddingVertical: 8, fontSize: 14 },
+  lg: { minHeight: 48, paddingHorizontal: 24, paddingVertical: 10, fontSize: 15 },
+} as const;
+
+/** Loại bỏ viền outline đen mặc định của trình duyệt trên Web khi focus. */
+export const webOutlineNone: ViewStyle = Platform.select({
+  web: { outlineStyle: 'none', outlineWidth: 0 } as unknown as ViewStyle,
+  default: {},
+}) as ViewStyle;
+
+/** Vòng focus màu thương hiệu cho input và button trên Web. */
+export const webFocusRing: ViewStyle = Platform.select({
+  web: {
+    boxShadow: '0 0 0 3px rgba(14, 138, 68, 0.18)',
+  } as unknown as ViewStyle,
+  default: {},
+}) as ViewStyle;
+
+/** Hiệu ứng chuyển trạng thái nhẹ 160ms trên Web. */
+export const webTransition: ViewStyle = Platform.select({
+  web: {
+    transitionProperty: 'background-color, border-color, box-shadow, opacity, transform',
+    transitionDuration: '160ms',
+    transitionTimingFunction: 'ease',
+  } as unknown as ViewStyle,
+  default: {},
+}) as ViewStyle;
+
 /** Map named garment color tokens to visual swatch hex values for product cards and selectors. */
 export const colorSwatchMap: Record<string, string> = {
   Đen: '#1C1D21',
@@ -128,6 +175,21 @@ export const colorSwatchMap: Record<string, string> = {
   'Đỏ Son': '#B64654',
   Nâu: '#6B4C3B',
   'Xanh Nhạt': '#B5C8DC',
+  'Xanh Navy': '#202D49',
+  Kem: '#EEE5CF',
+  'Xanh Rừng': '#254632',
+  'Đỏ Gạch': '#9D4A39',
+  'Xám Than': '#414449',
+  'Tím Lavender': '#A29BBC',
+  'Hồng Đất': '#B98388',
+  'Xanh Teal': '#247870',
+  'Đỏ Rượu': '#69303C',
+  'Xanh Ô Liu': '#626747',
+  'Nâu Chocolate': '#543927',
+  'Xanh Slate': '#668197',
+  'Vàng Bơ': '#E9D18C',
+  'Nâu Đậm': '#482E26',
+  'Xám': '#9B9A96',
 };
 
 /** Resolve a swatch hex color from a garment color label with a neutral fallback. */
