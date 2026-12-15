@@ -564,6 +564,7 @@ export function ProductDetailScreen({
                 onPress={() => navigate({
                   name: 'tryon',
                   productId: product.id,
+                  variantId: selectedVariant?.id,
                   initialColor: selectedColor || undefined,
                 })}
                 style={{ marginTop: spacing.xs, alignSelf: 'flex-start' }}

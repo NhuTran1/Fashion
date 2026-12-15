@@ -28,6 +28,8 @@ import {
   type UploadedProductImage,
 } from '../catalog/product-image-policy';
 import { DatabaseService } from '../database/database.service';
+import { FashnColabProvider, usesFashn } from './fashn-colab.provider';
+import type { TryOnHandLandmarks } from './tryon-provider';
 import type {
   CreateTryOnJobDto,
   ExtractTargetMode,
@@ -39,7 +41,9 @@ export type TryOnJobStatus = 'queued' | 'processing' | 'completed' | 'failed';
 
 export interface TryOnConfigResponse {
   enabled: boolean;
-  provider: 'fashn-gpu' | 'disabled';
+  provider: 'fashn-gpu' | 'fashn-colab-dev' | 'catvton' | 'disabled';
+  workerReady?: boolean;
+  flatLayVariants?: { productId: string; variantId: string; imageId: string; category: 'tops' | 'bottoms' }[];
   readiness:
     'ready' | 'feature_disabled' | 'worker_unreachable' | 'model_not_ready';
   consentVersion: string;
@@ -68,10 +72,27 @@ export interface ExtractedGarmentResponse {
 
 interface StoredTempPhoto {
   key: string;
+  kind: 'person' | 'background';
+  handLandmarks?: TryOnHandLandmarks;
   userId: bigint;
   filePath: string;
   contentType: string;
   expiresAtMs: number;
+}
+
+/** Chỉ giữ tối đa hai tay hợp lệ cùng vòng đời ảnh tạm. */
+function parseHandLandmarks(raw: unknown): TryOnHandLandmarks | undefined {
+  if (typeof raw !== 'string' || raw.length > 2048) return undefined;
+  try {
+    const hands: unknown = JSON.parse(raw);
+    if (!Array.isArray(hands) || hands.length < 1 || hands.length > 2) return undefined;
+    const valid = hands.every(hand => Array.isArray(hand) && hand.length === 21 && hand.every(point =>
+      Array.isArray(point) && point.length === 2 && point.every(value =>
+        Number.isInteger(value) && value >= 0 && value <= 10000)));
+    return valid ? hands as TryOnHandLandmarks : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 interface StoredResultVariant {
@@ -81,6 +102,8 @@ interface StoredResultVariant {
 
 interface StoredTryOnJob {
   personImageKey: string;
+  backgroundImageKey?: string;
+  prompt?: string;
   abort: AbortController;
   id: string;
   userId: bigint;
@@ -131,6 +154,7 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly database: DatabaseService,
     private readonly productStorage: LocalImageStorage,
+    private readonly gateway: FashnColabProvider,
   ) {}
 
   /** Kiểm tra cờ TRYON_ENABLED (mặc định tắt hoàn toàn). */
@@ -170,6 +194,22 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
 
   /** Kiểm tra worker đã nạp mô hình trước khi công bố tính năng. */
   async getConfig(): Promise<TryOnConfigResponse> {
+    if (usesFashn()) {
+      const ready = this.gateway.ready;
+      return {
+        enabled: ready,
+        provider: 'fashn-colab-dev',
+        readiness: ready ? 'ready' : 'worker_unreachable',
+        workerReady: ready,
+        flatLayVariants: this.gateway.assets.map(({ productId, variantId, imageId, category }) => ({
+          productId, variantId, imageId, category,
+        })),
+        consentVersion: 'v1',
+        imageTtlMinutes: this.ttlMinutes(),
+        supportedRatios: ['3:4', '9:16'],
+      };
+    }
+
     let readiness: TryOnConfigResponse['readiness'] = 'feature_disabled';
     if (this.isEnabled()) {
       readiness = 'worker_unreachable';
@@ -190,11 +230,16 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
     return {
       enabled,
       readiness,
-      provider: enabled ? 'fashn-gpu' : 'disabled',
+      provider: enabled ? (this.allowsReferenceOptions() ? 'catvton' : 'fashn-gpu') : 'disabled',
       consentVersion: 'v1',
       imageTtlMinutes: this.ttlMinutes(),
       supportedRatios: ['3:4', '9:16'],
     };
+  }
+
+  /** Chỉ xử lý ảnh nền và prompt với FastAPI chạy chế độ CatVTON. */
+  allowsReferenceOptions(): boolean {
+    return this.isEnabled() && process.env.TRYON_PROVIDER?.trim() === 'catvton';
   }
 
   private workerHeaders(): Record<string, string> {
@@ -268,7 +313,7 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
     await Promise.all([
       rm(person.filePath, { force: true }),
       ...Array.from(this.jobs.values())
-        .filter((job) => job.personImageKey === key)
+        .filter((job) => (job.personImageKey === key || job.backgroundImageKey === key))
         .map((job) => this.removeJob(job.id, job)),
     ]);
   }
@@ -292,6 +337,8 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
     userId: bigint,
     file: UploadedProductImage,
     consent: unknown,
+    kind: StoredTempPhoto['kind'] = 'person',
+    rawHandLandmarks?: unknown,
   ): Promise<{ key: string; expiresAt: string }> {
     this.assertEnabled();
     if (!(await this.getConfig()).enabled) {
@@ -321,12 +368,15 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const ext = format === 'png' ? 'png' : 'jpg';
-    const key = `person-${randomUUID()}.${ext}`;
+    const prefix = kind === 'person' ? 'person' : 'bg';
+    const key = `${prefix}-${randomUUID()}.${ext}`;
 
     const filePath = resolve(root, key);
     const expiresAtMs = Date.now() + this.ttlMinutes() * 60_000;
     const photo: StoredTempPhoto = {
       key,
+      kind,
+      handLandmarks: kind === 'person' ? parseHandLandmarks(rawHandLandmarks) : undefined,
       userId,
       filePath,
       contentType: IMAGE_MEDIA_TYPES[format],
@@ -357,6 +407,7 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
     const person = this.tempPhotos.get(dto.personImageKey);
     if (
       !person ||
+      person.kind !== 'person' ||
       person.userId !== userId ||
       person.expiresAtMs <= Date.now()
     ) {
@@ -365,20 +416,34 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    if (dto.backgroundImageKey || dto.prompt?.trim()) {
+    if (!this.allowsReferenceOptions() && (dto.backgroundImageKey || dto.prompt?.trim())) {
       throw new UnprocessableEntityException(
         'Mô hình FASHN chỉ hỗ trợ ảnh người và ảnh sản phẩm.',
       );
     }
 
-    const garment = await this.lookupGarment(
-      BigInt(dto.productId),
-      BigInt(dto.variantId),
-    );
+    const background = dto.backgroundImageKey ? this.tempPhotos.get(dto.backgroundImageKey) : undefined;
+    if (dto.backgroundImageKey && (!background || background.kind !== 'background' ||
+      background.userId !== userId || background.expiresAtMs <= Date.now())) {
+      throw new NotFoundException('Ảnh nền không tồn tại hoặc đã hết hạn.');
+    }
+
+    const colab = usesFashn();
+    if (colab && !this.gateway.ready) {
+      throw new ServiceUnavailableException({ code: 'AI_WORKER_OFFLINE', message: 'Colab worker chưa sẵn sàng.' });
+    }
+    const asset = colab ? this.gateway.assets.find((item) =>
+      item.productId === dto.productId && item.variantId === dto.variantId &&
+      (item.category === 'tops' ? dto.garmentType === 'upper_body' : dto.garmentType === 'lower_body')) : undefined;
+    if (colab && !asset) {
+      throw new UnprocessableEntityException('Biến thể chưa có ảnh flat-lay phù hợp với vùng thử.');
+    }
+    const garment = await this.lookupGarment(BigInt(dto.productId), BigInt(dto.variantId), asset);
     const now = Date.now();
     if (
       this.tempPhotos.get(dto.personImageKey) !== person ||
-      person.expiresAtMs <= now
+      person.expiresAtMs <= now ||
+      (background && (this.tempPhotos.get(background.key) !== background || background.expiresAtMs <= now))
     ) {
       throw new NotFoundException('Ảnh mẫu đã bị xóa hoặc hết hạn.');
     }
@@ -412,6 +477,8 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
       garmentType: dto.garmentType,
       aspectRatio,
       personImageKey: person.key,
+      backgroundImageKey: background?.key,
+      prompt: dto.prompt,
       abort: new AbortController(),
       status: 'queued',
       results: [],
@@ -424,7 +491,7 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
     this.jobQueue = this.jobQueue.then(() =>
       job.abort.signal.aborted
         ? undefined
-        : this.processJob(job, person, garment),
+        : this.processJob(job, person, garment, colab, background),
     );
     return this.serializeJob(job);
   }
@@ -540,20 +607,26 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Lấy ảnh thật của sản phẩm đang bán. Từ chối nếu biến thể hoặc ảnh không tồn tại. */
-  private async lookupGarment(productId: bigint, variantId: bigint) {
+  private async lookupGarment(
+    productId: bigint,
+    variantId: bigint,
+    asset?: { imageId: string; categorySlug: string },
+  ) {
     const variant = await this.database.client.productVariant.findFirst({
       where: {
         id: variantId,
         productId,
         status: 'ACTIVE',
-        product: { status: 'ACTIVE', category: { status: 'ACTIVE' } },
+        product: { status: 'ACTIVE', category: { status: 'ACTIVE', ...(asset ? { slug: asset.categorySlug } : {}) } },
       },
       select: {
         color: true,
         product: {
           select: {
+            name: true,
             variants: { where: { status: 'ACTIVE' }, select: { color: true } },
             images: {
+              ...(asset ? { where: { id: BigInt(asset.imageId) } } : {}),
               orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
               select: { storageKey: true, altText: true },
             },
@@ -578,13 +651,14 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
           label.length > 1 &&
           normalize(label[label.length - 1]) === color
         );
-      }) ?? (colors.size === 1 ? variant.product.images[0] : undefined);
+      }) ?? (colors.size === 1 || asset ? variant.product.images[0] : undefined);
     if (!image)
       throw new UnprocessableEntityException(
         'Sản phẩm chưa có ảnh thử đồ cho màu này.',
       );
     try {
-      return await this.productStorage.read(image.storageKey);
+      const stored = await this.productStorage.read(image.storageKey);
+      return { ...stored, name: variant.product.name, color: variant.color };
     } catch (error) {
       if (!(error instanceof NotFoundException)) throw error;
       throw new UnprocessableEntityException(
@@ -611,64 +685,38 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
   private async processJob(
     job: StoredTryOnJob,
     person: StoredTempPhoto,
-    garment: { bytes: Buffer; contentType: string },
+    garment: { bytes: Buffer; contentType: string; name: string; color: string },
+    colab: boolean,
+    background?: StoredTempPhoto,
   ): Promise<void> {
-    job.status = 'processing';
-    job.updatedAt = new Date().toISOString();
+    const onProcessing = () => {
+      job.status = 'processing';
+      job.updatedAt = new Date().toISOString();
+    };
+    if (!colab) onProcessing();
     const files: StoredResultVariant[] = [];
     try {
       const personBytes = await readFile(person.filePath);
-      const form = new FormData();
-      form.append(
-        'person_image',
-        new Blob([new Uint8Array(personBytes)], { type: person.contentType }),
-        basename(person.filePath),
-      );
-      form.append(
-        'garment_image',
-        new Blob([new Uint8Array(garment.bytes)], {
-          type: garment.contentType,
-        }),
-        garment.contentType === 'image/png' ? 'garment.png' : 'garment.jpg',
-      );
-      form.append('garment_type', job.garmentType);
-      form.append('aspect_ratio', job.aspectRatio);
-
-      const signal = AbortSignal.any([
-        job.abort.signal,
-        AbortSignal.timeout(this.aiTimeoutMs()),
-      ]);
-      const response = await fetch(`${this.aiBaseUrl()}/tryon/infer`, {
-        method: 'POST',
-        redirect: 'error',
-        headers: this.workerHeaders(),
-        body: form,
-        signal,
-      });
-      if (!response.ok) {
-        if ([413, 422, 429].includes(response.status)) {
-          const detail = await this.readSafeWorkerDetail(response);
-          throw new Error(
-            detail
-              ? `Ảnh thử đồ: ${detail}`
-              : 'Dữ liệu ảnh hoặc năng lực xử lý không đáp ứng yêu cầu.',
-          );
-        }
-        throw new Error(`AI worker HTTP ${response.status}`);
-      }
-
-      const contentType = response.headers.get('content-type') || '';
-      const data = contentType.includes('application/json')
-        ? ((await response.json()) as {
-            images_base64?: unknown;
-            mime_type?: unknown;
-          })
-        : {
-            images_base64: [
-              Buffer.from(await response.arrayBuffer()).toString('base64'),
-            ],
-            mime_type: contentType,
-          };
+      const remaining = Math.max(0, Math.min(job.expiresAtMs, person.expiresAtMs,
+        background?.expiresAtMs ?? Infinity) - Date.now());
+      const signal = AbortSignal.any([job.abort.signal, AbortSignal.timeout(Math.min(this.aiTimeoutMs(), remaining))]);
+      const data = colab
+        ? await this.gateway.generate({
+            jobId: job.id,
+            onProcessing,
+            personImage: {
+              bytes: personBytes,
+              contentType: person.contentType,
+              filename: basename(person.filePath),
+              handLandmarks: person.handLandmarks,
+            },
+            garment: { name: garment.name, color: garment.color, image: garment },
+            config: { garmentType: job.garmentType, aspectRatio: job.aspectRatio },
+          }, signal).then((photos) => ({
+            images_base64: photos.map(({ bytes }) => bytes.toString('base64')),
+            mime_type: photos[0]?.contentType,
+          }))
+        : await this.inferWithWorker(job, person, personBytes, garment, signal, background);
       const format =
         data.mime_type === 'image/jpeg'
           ? 'jpg'
@@ -726,5 +774,72 @@ export class TryOnService implements OnModuleInit, OnModuleDestroy {
     } finally {
       job.updatedAt = new Date().toISOString();
     }
+  }
+
+  /** Gọi FastAPI bằng ảnh đã xác thực, kèm tùy chọn Studio nếu dùng CatVTON. */
+  private async inferWithWorker(
+    job: StoredTryOnJob,
+    person: StoredTempPhoto,
+    personBytes: Buffer,
+    garment: { bytes: Buffer; contentType: string; name: string; color: string },
+    signal: AbortSignal,
+    background?: StoredTempPhoto,
+  ) {
+    const form = new FormData();
+    form.append(
+      'person_image',
+      new Blob([new Uint8Array(personBytes)], { type: person.contentType }),
+      basename(person.filePath),
+    );
+    form.append(
+      'garment_image',
+      new Blob([new Uint8Array(garment.bytes)], {
+        type: garment.contentType,
+      }),
+      garment.contentType === 'image/png' ? 'garment.png' : 'garment.jpg',
+    );
+    form.append('garment_type', job.garmentType);
+    form.append('aspect_ratio', job.aspectRatio);
+    if (this.allowsReferenceOptions()) {
+      form.append('garment_name', garment.name);
+      form.append('garment_color', garment.color);
+      if (job.prompt) form.append('prompt', job.prompt);
+      if (background) {
+        const bytes = await readFile(background.filePath);
+        form.append('background_image', new Blob([new Uint8Array(bytes)], { type: background.contentType }), basename(background.filePath));
+      }
+    }
+
+    const response = await fetch(`${this.aiBaseUrl()}/tryon/infer`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: this.workerHeaders(),
+      body: form,
+      signal,
+    });
+    if (!response.ok) {
+      if ([413, 422, 429].includes(response.status)) {
+        const detail = await this.readSafeWorkerDetail(response);
+        throw new Error(
+          detail
+            ? `Ảnh thử đồ: ${detail}`
+            : 'Dữ liệu ảnh hoặc năng lực xử lý không đáp ứng yêu cầu.',
+        );
+      }
+      throw new Error(`AI worker HTTP ${response.status}`);
+    }
+
+    const contentType = response.headers.get('content-type') || '';
+    return contentType.includes('application/json')
+      ? ((await response.json()) as {
+          images_base64?: unknown;
+          mime_type?: unknown;
+        })
+      : {
+          images_base64: [
+            Buffer.from(await response.arrayBuffer()).toString('base64'),
+          ],
+          mime_type: contentType,
+        };
   }
 }

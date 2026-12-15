@@ -412,7 +412,9 @@ export function AppShell(): React.ReactElement {
         ) : null}
         {route.name === 'tryon' ? (
           <TryOnStudioScreen
+            key={JSON.stringify(route)}
             initialProductId={route.productId}
+            initialVariantId={route.variantId}
             initialColor={route.initialColor}
           />
         ) : null}

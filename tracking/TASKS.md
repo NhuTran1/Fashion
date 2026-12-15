@@ -132,6 +132,8 @@
 - [ ] **AI-08** — Prototype FastAPI service only when approved. **Done khi:** Test evidence, not production claim.
 - [ ] **AI-09** — Future Redis/Celery worker design if needed. **Done khi:** Scale rationale documented.
 
+- [ ] **C1–C3 và MOBILE-TRYON-01** — Ghép Try-On Web/Android và gateway Colab vào nhánh NS. **Trạng thái:** REVIEW. Chờ chủ dự án nghiệm thu bằng camera, thiết bị Android và job AI thật.
+
 ## P1 — Nice-to-have after MVP
 
 - [ ] **P1-01** — Wishlist. **Done khi:** API+UI tests if prioritized.

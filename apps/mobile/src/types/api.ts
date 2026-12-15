@@ -382,7 +382,9 @@ export type ExtractTargetMode = 'upper' | 'full' | 'accessories';
 
 export interface TryOnConfig {
   enabled: boolean;
-  provider: 'fashn-gpu' | 'disabled';
+  provider: 'fashn-gpu' | 'fashn-colab-dev' | 'catvton' | 'disabled';
+  workerReady?: boolean;
+  flatLayVariants?: { productId: EntityId; variantId: EntityId; imageId: EntityId; category: 'tops' | 'bottoms' }[];
   readiness?: 'ready' | 'feature_disabled' | 'worker_unreachable' | 'model_not_ready';
   consentVersion: string;
   imageTtlMinutes: number;

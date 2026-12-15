@@ -136,6 +136,7 @@ async function httpRequest<T>(
     body?: unknown;
     headers?: Record<string, string>;
     includeCsrf?: boolean;
+    signal?: AbortSignal;
   } = {},
 ): Promise<{ status: number; data: T }> {
   const method = options.method ?? 'GET';
@@ -162,6 +163,7 @@ async function httpRequest<T>(
     headers,
     credentials: Platform.OS === 'web' ? 'include' : 'omit',
     body: options.body ? JSON.stringify(options.body) : undefined,
+    signal: options.signal,
   });
 
   if (response.status === 204) {
@@ -196,6 +198,7 @@ async function httpMultipartRequest<T>(
   path: string,
   formData: FormData,
   includeCsrf = true,
+  signal?: AbortSignal,
 ): Promise<{ status: number; data: T }> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -218,6 +221,7 @@ async function httpMultipartRequest<T>(
     headers,
     credentials: Platform.OS === 'web' ? 'include' : 'omit',
     body: formData,
+    signal,
   });
 
   const text = await response.text();
@@ -1160,17 +1164,23 @@ export const fashionApi = {
     return (await httpRequest<TryOnConfig>('/tryon/config')).data;
   },
 
-  /** Upload reference character photo with explicit consent (`POST /tryon/persons`). */
-  async uploadTryOnPerson(file: UploadFileInput, consentAccepted: boolean): Promise<TryOnTempUpload> {
+  /** Tải ảnh người đã được đồng ý xử lý tạm thời lên NestJS. */
+  async uploadTryOnPerson(
+    file: UploadFileInput, consentAccepted: boolean, handLandmarks?: [number, number][][],
+    signal?: AbortSignal,
+  ): Promise<TryOnTempUpload> {
     if (USE_MOCK) {
       throw new ApiClientError(503, {
         code: 'TRYON_DISABLED',
-        message: 'Phòng thử đồ cần kết nối API cửa hàng.',
+        message: 'Chế độ Mock chưa nối Colab GPU. Hãy chạy Live API + COLAB_VTON_URL để sinh ảnh AI thật.',
         requestId: createRequestId(),
       });
     }
     const formData = new FormData();
     formData.append('consent', String(consentAccepted));
+    if (consentAccepted && handLandmarks?.length) {
+      formData.append('handLandmarks', JSON.stringify(handLandmarks));
+    }
     if (file.blob) {
       formData.append('file', file.blob, file.fileName);
     } else if (file.uri) {
@@ -1180,30 +1190,56 @@ export const fashionApi = {
         type: file.mimeType,
       } as unknown as Blob);
     }
-    return (await httpMultipartRequest<TryOnTempUpload>('/tryon/persons', formData, true)).data;
+    return (await httpMultipartRequest<TryOnTempUpload>('/tryon/persons', formData, true, signal)).data;
   },
 
-  /** Submit an asynchronous Virtual Try-On job (`POST /tryon/jobs`). */
+  /** Tải ảnh bối cảnh tùy chọn cho dịch vụ thử đồ hỗ trợ thay nền. */
+  async uploadTryOnBackground(file: UploadFileInput, signal?: AbortSignal): Promise<TryOnTempUpload> {
+    if (USE_MOCK) {
+      throw new ApiClientError(503, {
+        code: 'TRYON_DISABLED',
+        message: 'Chế độ Mock chưa nối Colab GPU.',
+        requestId: createRequestId(),
+      });
+    }
+    const formData = new FormData();
+    if (file.blob) {
+      formData.append('file', file.blob, file.fileName);
+    } else if (file.uri) {
+      formData.append('file', {
+        uri: file.uri,
+        name: file.fileName,
+        type: file.mimeType,
+      } as unknown as Blob);
+    }
+    return (await httpMultipartRequest<TryOnTempUpload>('/tryon/backgrounds', formData, true, signal)).data;
+  },
+
+  /** Tạo job Try-On qua NestJS và trả về mã theo dõi. */
   async createTryOnJob(input: {
     personImageKey: string;
+    backgroundImageKey?: string;
     productId: EntityId;
     variantId: EntityId;
     garmentType: TryOnGarmentType;
     aspectRatio: TryOnAspectRatio;
-  }): Promise<TryOnJob> {
+    prompt?: string;
+  }, signal?: AbortSignal): Promise<TryOnJob> {
     return (
       await httpRequest<TryOnJob>('/tryon/jobs', {
         method: 'POST',
         body: input,
         includeCsrf: true,
+        signal,
       })
     ).data;
   },
 
-  /** Poll Virtual Try-On job progress (`GET /tryon/jobs/:jobId`). */
-  async getTryOnJob(jobId: string): Promise<TryOnJob> {
-    return (await httpRequest<TryOnJob>(`/tryon/jobs/${jobId}`)).data;
+  /** Đọc trạng thái hiện tại của job Try-On đã biết. */
+  async getTryOnJob(jobId: string, signal?: AbortSignal): Promise<TryOnJob> {
+    return (await httpRequest<TryOnJob>(`/tryon/jobs/${jobId}`, { signal })).data;
   },
+
 
   /** Xóa ảnh gốc cùng các kết quả thử đồ của ảnh đó. */
   async deleteTryOnPerson(key: string): Promise<void> {

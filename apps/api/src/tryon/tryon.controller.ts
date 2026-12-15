@@ -51,7 +51,8 @@ export class TryOnController {
         fileSize: MAX_PRODUCT_IMAGE_BYTES + 1,
         files: 1,
         fields: 2,
-        parts: 3,
+        fieldSize: 2048,
+        parts: 4,
       },
     }),
   )
@@ -59,21 +60,38 @@ export class TryOnController {
     @Req() request: IncomingMessage,
     @UploadedFile() file: UploadedProductImage | undefined,
     @Body('consent') consent: unknown,
+    @Body('handLandmarks') handLandmarks: unknown,
   ) {
     const { token, channel } = requireSessionCredentials(request, 'write');
     const session = await this.auth.requireActiveSession(token, channel);
     if (!file || !Buffer.isBuffer(file.buffer)) throw new BadRequestException();
-    return this.tryOn.storeTempPhoto(session.userId, file, consent);
+    return this.tryOn.storeTempPhoto(session.userId, file, consent, 'person', handLandmarks);
   }
 
-  /** Báo rõ rằng phiên bản mô hình hiện tại không hỗ trợ ảnh nền tham chiếu. */
+  /** Tải ảnh bối cảnh tham chiếu tùy chọn (studio, phòng, gương...) theo chủ sở hữu. */
   @Post('backgrounds')
-  async rejectBackgroundPhoto(@Req() request: IncomingMessage) {
+  @UseInterceptors(
+    FileInterceptor('file', {
+      preservePath: true,
+      limits: {
+        fileSize: MAX_PRODUCT_IMAGE_BYTES + 1,
+        files: 1,
+        fields: 1,
+        parts: 2,
+      },
+    }),
+  )
+  async uploadBackgroundPhoto(
+    @Req() request: IncomingMessage,
+    @UploadedFile() file: UploadedProductImage | undefined,
+  ) {
     const { token, channel } = requireSessionCredentials(request, 'write');
-    await this.auth.requireActiveSession(token, channel);
-    throw new UnprocessableEntityException(
-      'FASHN không hỗ trợ ảnh nền tham chiếu.',
-    );
+    const session = await this.auth.requireActiveSession(token, channel);
+    if (!this.tryOn.allowsReferenceOptions()) {
+      throw new UnprocessableEntityException('FASHN không hỗ trợ ảnh nền tham chiếu.');
+    }
+    if (!file || !Buffer.isBuffer(file.buffer)) throw new BadRequestException();
+    return this.tryOn.storeTempPhoto(session.userId, file, true, 'background');
   }
 
   /** Khởi tạo job thử đồ bất đồng bộ (HTTP 202). */

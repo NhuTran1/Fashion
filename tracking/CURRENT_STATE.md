@@ -1,5 +1,12 @@
 # CURRENT_STATE — snapshot ngắn cho AI
 
+## C1–C3 và MOBILE-TRYON-01 · 2026-12-15 · REVIEW
+
+- Ghép Studio Web/Android, Live Try-On Web, camera hẹn giờ, consent và Leffa/FASHN Colab vào Try-On của NS. API giữ quyền sở hữu và xóa ảnh/job. Khi được bật, CatVTON hỗ trợ ảnh nền và prompt.
+- Build API, typecheck Expo, lint API, đóng gói Web/Android, 21 test NestJS, 21 test Python, 9 test hình học Web và hồi quy catalog, storefront, giỏ, checkout COD, idempotency và ảnh sản phẩm đã đạt. Một test vòng đời đơn lệch trường reviewed: false cả trước và sau tích hợp.
+- MySQL riêng 3308 đã áp dụng 14 migration hiện có và nạp dữ liệu NS. Manifest khớp nội dung ảnh của 9 SKU, gồm 6 SKU áo cho Leffa/FASHN và 3 SKU quần cho FASHN. API local trả health 200, Try-On mặc định tắt.
+- Chủ dự án tự nghiệm thu trên thiết bị và Colab. Xem services/ai/TRYON_INTEGRATION.md để chạy bản tích hợp.
+
 
 **Trợ lý mở kết quả trên trang sản phẩm — REVIEW**
 

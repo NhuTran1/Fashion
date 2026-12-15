@@ -2,6 +2,13 @@ const MAX_EDGE = 1600;
 const MIN_SHORT_EDGE = 200;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
+/** Kiểm tra video nguồn còn chạy, đủ dữ liệu và còn quyền dùng camera. */
+export function isTryOnFrameReady(video: HTMLVideoElement | null): boolean {
+  if (!video || document.hidden || video.paused || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return false;
+  const stream = video.srcObject as MediaStream | null;
+  return Boolean(stream?.getVideoTracks().some((track) => track.readyState === 'live' && !track.muted));
+}
+
 /** Kiểm tra nhanh frame quá tối, quá sáng hoặc thiếu chi tiết trước khi mã hóa. */
 function hasVisibleDetail(frame: HTMLCanvasElement): boolean {
   const sample = document.createElement('canvas');
